@@ -26,12 +26,12 @@ jobs:
 
     steps:
       - name: Check out
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up .NET
-        uses: actions/setup-dotnet@v4
+        uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 8.0.x
+          dotnet-version: 11.0.x
 
       - name: Resolve version
         id: version
@@ -83,7 +83,7 @@ jobs:
           -p:GenerateDocumentationFile=false
           -o publish/framework-dependent
 
-      - name: Package artifacts
+      - name: Package portable artifacts
         id: package
         shell: pwsh
         run: |
@@ -94,8 +94,72 @@ jobs:
           Compress-Archive -Path publish/self-contained/* -DestinationPath $selfContained -CompressionLevel Optimal
           Compress-Archive -Path publish/framework-dependent/* -DestinationPath $frameworkDependent -CompressionLevel Optimal
 
+          "self_contained=$selfContained" >> $env:GITHUB_OUTPUT
+          "framework_dependent=$frameworkDependent" >> $env:GITHUB_OUTPUT
+
+      - name: Ensure Inno Setup is available
+        shell: pwsh
+        run: |
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue)) {
+            $defaultPath = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $defaultPath)) {
+              choco install innosetup --no-progress -y
+            }
+          }
+
+      - name: Build installers (self-contained and framework-dependent)
+        id: installers
+        shell: pwsh
+        run: |
+          $version = '${{ steps.version.outputs.version }}'
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          if (-not (Test-Path $iscc)) {
+            throw "Inno Setup compiler (ISCC.exe) was not found."
+          }
+
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+
+          $selfContainedSetup = "StoreCrate-$version-win-x64-setup"
+          $frameworkDependentSetup = "StoreCrate-$version-win-x64-framework-dependent-setup"
+
+          & $iscc `
+            "/DAppVersion=$version" `
+            "/DSourceDir=$($PWD.Path)\publish\self-contained" `
+            "/DOutputBaseFilename=$selfContainedSetup" `
+            "/DFlavorLabel=Self-contained" `
+            installer\StoreCrate.iss
+          if ($LASTEXITCODE -ne 0) { throw "Self-contained installer build failed." }
+
+          & $iscc `
+            "/DAppVersion=$version" `
+            "/DSourceDir=$($PWD.Path)\publish\framework-dependent" `
+            "/DOutputBaseFilename=$frameworkDependentSetup" `
+            "/DFlavorLabel=Framework-dependent (.NET 11)" `
+            "/DRequireDotNet11=1" `
+            installer\StoreCrate.iss
+          if ($LASTEXITCODE -ne 0) { throw "Framework-dependent installer build failed." }
+
+          Move-Item -Path "dist/$selfContainedSetup.exe" -Destination "$selfContainedSetup.exe" -Force
+          Move-Item -Path "dist/$frameworkDependentSetup.exe" -Destination "$frameworkDependentSetup.exe" -Force
+
+          "self_contained_setup=$selfContainedSetup.exe" >> $env:GITHUB_OUTPUT
+          "framework_dependent_setup=$frameworkDependentSetup.exe" >> $env:GITHUB_OUTPUT
+
+      - name: Generate SHA-256 checksums
+        shell: pwsh
+        run: |
+          $files = @(
+            '${{ steps.package.outputs.self_contained }}',
+            '${{ steps.package.outputs.framework_dependent }}',
+            '${{ steps.installers.outputs.self_contained_setup }}',
+            '${{ steps.installers.outputs.framework_dependent_setup }}'
+          )
+
           $lines = @()
-          foreach ($file in @($selfContained, $frameworkDependent)) {
+          foreach ($file in $files) {
             $hash = (Get-FileHash -Path $file -Algorithm SHA256).Hash.ToLowerInvariant()
             $lines += "$hash  $file"
           }
@@ -107,15 +171,13 @@ jobs:
 
           $lines | Set-Content -Path SHA256SUMS.txt -Encoding ascii
 
-          "self_contained=$selfContained" >> $env:GITHUB_OUTPUT
-          "framework_dependent=$frameworkDependent" >> $env:GITHUB_OUTPUT
-
       - name: Upload artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: StoreCrate-win-x64
           path: |
             StoreCrate-*.zip
+            StoreCrate-*-setup.exe
             SHA256SUMS.txt
           if-no-files-found: error
 
@@ -127,18 +189,21 @@ jobs:
         run: |
           $tag = $env:GITHUB_REF_NAME
           $version = '${{ steps.version.outputs.version }}'
-          $selfContained = '${{ steps.package.outputs.self_contained }}'
-          $frameworkDependent = '${{ steps.package.outputs.framework_dependent }}'
+          $assets = @(
+            '${{ steps.package.outputs.self_contained }}',
+            '${{ steps.package.outputs.framework_dependent }}',
+            '${{ steps.installers.outputs.self_contained_setup }}',
+            '${{ steps.installers.outputs.framework_dependent_setup }}',
+            'SHA256SUMS.txt'
+          )
 
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
             Write-Host "Release $tag already exists; uploading artifacts."
-            gh release upload $tag $selfContained $frameworkDependent SHA256SUMS.txt --clobber
+            gh release upload $tag @assets --clobber
           } else {
             gh release create $tag `
-              $selfContained `
-              $frameworkDependent `
-              SHA256SUMS.txt `
+              @assets `
               --title "StoreCrate $version" `
               --generate-notes
           }

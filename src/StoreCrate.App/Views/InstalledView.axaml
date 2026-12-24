@@ -29,7 +29,7 @@
 
       <Grid ColumnDefinitions="*,Auto" Margin="0,6,0,0">
         <TextBox Text="{Binding Filter}"
-                 Watermark="Filter by name, publisher or package family…"
+                 PlaceholderText="Filter by name, publisher or package family…"
                  MaxWidth="460"
                  HorizontalAlignment="Left"
                  MinWidth="320" />

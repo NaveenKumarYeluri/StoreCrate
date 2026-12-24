@@ -26,6 +26,7 @@ bld/
 [Dd]ebugPublic/
 [Rr]eleases/
 artifacts/
+dist/
 publish/
 *.binlog
 *.nupkg

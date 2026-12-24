@@ -18,7 +18,7 @@
       <Grid ColumnDefinitions="*,Auto" MaxWidth="760" HorizontalAlignment="Left">
         <TextBox Classes="search"
                  Text="{Binding Query}"
-                 Watermark="Search apps, games, utilities…"
+                 PlaceholderText="Search apps, games, utilities…"
                  Width="520">
           <TextBox.KeyBindings>
             <KeyBinding Gesture="Enter" Command="{Binding SearchCommand}" />
