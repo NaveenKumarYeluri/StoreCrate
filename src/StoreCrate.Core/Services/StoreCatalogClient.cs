@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using Microsoft.Extensions.Logging;
 using StoreCrate.Core.Models;
 
@@ -6,6 +7,10 @@ namespace StoreCrate.Core.Services;
 
 public sealed class StoreCatalogClient : IStoreCatalogClient
 {
+    private static readonly ProductInfoHeaderValue UserAgentHeader =
+        new("StoreCrate", AppInfo.VersionString);
+    private static readonly MediaTypeWithQualityHeaderValue JsonAcceptHeader =
+        new("application/json");
     private readonly HttpClient _httpClient;
     private readonly ISettingsService _settings;
     private readonly ILogger<StoreCatalogClient>? _logger;
@@ -72,8 +77,8 @@ public sealed class StoreCatalogClient : IStoreCatalogClient
             try
             {
                 using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-                request.Headers.UserAgent.ParseAdd($"StoreCrate/{AppInfo.VersionString}");
-                request.Headers.Accept.ParseAdd("application/json");
+                request.Headers.UserAgent.Add(UserAgentHeader);
+                request.Headers.Accept.Add(JsonAcceptHeader);
 
                 using var response = await _httpClient
                     .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)

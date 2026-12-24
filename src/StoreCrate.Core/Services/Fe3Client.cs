@@ -10,6 +10,8 @@ namespace StoreCrate.Core.Services;
 /// </summary>
 public sealed class Fe3Client : IFe3Client
 {
+    private const int MaxConcurrentUrlLookups = 4;
+
     private readonly IFe3Transport _transport;
     private readonly ILogger<Fe3Client>? _logger;
 
@@ -53,8 +55,47 @@ public sealed class Fe3Client : IFe3Client
             throw new StoreApiException("The delivery service returned no downloadable packages for this product.");
         }
 
+        // Resolve each package's URL individually (preserving exact 1:1 pairing)
+        // with bounded concurrency to avoid serial round-trip latency.
+        var results = new Fe3Package?[entries.Count];
+        using var gate = new SemaphoreSlim(MaxConcurrentUrlLookups, MaxConcurrentUrlLookups);
+        var tasks = new Task[entries.Count];
+
+        for (var i = 0; i < entries.Count; i++)
+        {
+            var index = i;
+            var entry = entries[index];
+            tasks[index] = ResolveEntryUrlAsync(entry, index, results, gate, cancellationToken);
+        }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
+
         var packages = new List<Fe3Package>(entries.Count);
-        foreach (var entry in entries)
+        foreach (var pkg in results)
+        {
+            if (pkg is not null)
+            {
+                packages.Add(pkg);
+            }
+        }
+
+        if (packages.Count == 0)
+        {
+            throw new StoreApiException("No download URLs could be resolved for this product.");
+        }
+
+        return packages;
+    }
+
+    private async Task ResolveEntryUrlAsync(
+        Fe3Entry entry,
+        int index,
+        Fe3Package?[] results,
+        SemaphoreSlim gate,
+        CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
         {
             cancellationToken.ThrowIfCancellationRequested();
 
@@ -68,13 +109,13 @@ public sealed class Fe3Client : IFe3Client
             catch (Exception ex)
             {
                 _logger?.LogWarning(ex, "Could not resolve a download URL for {Moniker}.", entry.Moniker);
-                continue;
+                return;
             }
 
             var url = urls.FirstOrDefault();
             if (url is null)
             {
-                continue;
+                return;
             }
 
             // FE3 hands out plain-HTTP delivery URLs and Microsoft's own client downloads them as-is.
@@ -82,22 +123,19 @@ public sealed class Fe3Client : IFe3Client
             // certificates only cover *.sb.tlu… / *.sf.tlu…, so the CDN serves a fallback certificate
             // and the handshake fails with SEC_E_WRONG_PRINCIPAL. The payload is a signed package,
             // which Windows validates during install, so keep the scheme FE3 gave us.
-            packages.Add(new Fe3Package
+            results[index] = new Fe3Package
             {
                 UpdateId = entry.UpdateId,
                 Revision = entry.Revision,
                 Moniker = entry.Moniker,
                 PackageType = entry.PackageType,
                 Url = url.ToString(),
-            });
+            };
         }
-
-        if (packages.Count == 0)
+        finally
         {
-            throw new StoreApiException("No download URLs could be resolved for this product.");
+            gate.Release();
         }
-
-        return packages;
     }
 }
 

@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Headers;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
 
@@ -6,6 +7,10 @@ namespace StoreCrate.Core.Services;
 
 public sealed class GitHubUpdateChecker : IUpdateChecker
 {
+    private static readonly ProductInfoHeaderValue UserAgentHeader =
+        new("StoreCrate", AppInfo.VersionString);
+    private static readonly MediaTypeWithQualityHeaderValue GitHubAcceptHeader =
+        new("application/vnd.github+json");
     private readonly HttpClient _httpClient;
     private readonly ILogger<GitHubUpdateChecker>? _logger;
 
@@ -23,8 +28,8 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
         try
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, uri);
-            request.Headers.UserAgent.ParseAdd($"StoreCrate/{AppInfo.VersionString}");
-            request.Headers.Accept.ParseAdd("application/vnd.github+json");
+            request.Headers.UserAgent.Add(UserAgentHeader);
+            request.Headers.Accept.Add(GitHubAcceptHeader);
 
             using var response = await _httpClient.SendAsync(request, cancellationToken).ConfigureAwait(false);
             if (response.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.Forbidden)

@@ -55,12 +55,25 @@ public static class StoreJsonParser
         }
 
         var market = Items(product, "MarketProperties").FirstOrDefault();
-        var usage = Items(market, "UsageData").ToList();
-        var allTime = usage.FirstOrDefault(u =>
-            string.Equals(Str(u, "AggregateTimeSpan"), "AllTime", StringComparison.OrdinalIgnoreCase));
+        JsonElement allTime = default;
+        JsonElement firstUsage = default;
+        foreach (var usageItem in Items(market, "UsageData"))
+        {
+            if (firstUsage.ValueKind == JsonValueKind.Undefined)
+            {
+                firstUsage = usageItem;
+            }
+
+            if (string.Equals(Str(usageItem, "AggregateTimeSpan"), "AllTime", StringComparison.OrdinalIgnoreCase))
+            {
+                allTime = usageItem;
+                break;
+            }
+        }
+
         if (allTime.ValueKind == JsonValueKind.Undefined)
         {
-            allTime = usage.FirstOrDefault();
+            allTime = firstUsage;
         }
 
         var properties = Obj(product, "Properties") ?? default;

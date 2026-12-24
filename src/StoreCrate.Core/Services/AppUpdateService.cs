@@ -42,27 +42,15 @@ public sealed class AppUpdateService : IAppUpdateService
 
         _logger?.LogInformation("Update check: {Count} eligible app(s).", candidates.Count);
 
-        foreach (var batch in candidates.Chunk(MaxConcurrency))
-        {
-            cancellationToken.ThrowIfCancellationRequested();
+        using var gate = new SemaphoreSlim(MaxConcurrency, MaxConcurrency);
+        var tasks = new List<Task>(candidates.Count);
 
-            await Task.WhenAll(batch.Select(item => Task.Run(async () =>
-            {
-                try
-                {
-                    var update = await CheckAppAsync(item.App, item.Installed, cancellationToken)
-                        .ConfigureAwait(false);
-                    if (update is not null)
-                    {
-                        updates.Add(update);
-                    }
-                }
-                catch (Exception ex) when (ex is StoreApiException or HttpRequestException or TaskCanceledException)
-                {
-                    _logger?.LogInformation(ex, "Update check failed for {App}.", item.App.DisplayName);
-                }
-            }, cancellationToken))).ConfigureAwait(false);
+        foreach (var item in candidates)
+        {
+            tasks.Add(CheckCandidateAsync(item.App, item.Installed, gate, updates, cancellationToken));
         }
+
+        await Task.WhenAll(tasks).ConfigureAwait(false);
 
         var found = updates
             .OrderBy(u => u.App.DisplayName, StringComparer.CurrentCultureIgnoreCase)
@@ -70,6 +58,33 @@ public sealed class AppUpdateService : IAppUpdateService
 
         _logger?.LogInformation("Update check finished: {Count} update(s) found.", found.Count);
         return found;
+    }
+
+    private async Task CheckCandidateAsync(
+        InstalledApp app,
+        Version installedVersion,
+        SemaphoreSlim gate,
+        ConcurrentBag<AppUpdate> updates,
+        CancellationToken cancellationToken)
+    {
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var update = await CheckAppAsync(app, installedVersion, cancellationToken)
+                .ConfigureAwait(false);
+            if (update is not null)
+            {
+                updates.Add(update);
+            }
+        }
+        catch (Exception ex) when (ex is StoreApiException or HttpRequestException or TaskCanceledException)
+        {
+            _logger?.LogInformation(ex, "Update check failed for {App}.", app.DisplayName);
+        }
+        finally
+        {
+            gate.Release();
+        }
     }
 
     private async Task<AppUpdate?> CheckAppAsync(

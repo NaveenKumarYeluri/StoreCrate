@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Net;
 using System.Net.Http.Headers;
 using Microsoft.Extensions.Logging;
@@ -8,6 +9,10 @@ namespace StoreCrate.Core.Services;
 public sealed class DownloadService : IDownloadService
 {
     private const int BufferSize = 81920;
+    private const long ProgressReportIntervalMs = 150;
+
+    private static readonly SearchValues<char> InvalidFileNameChars =
+        SearchValues.Create(Path.GetInvalidFileNameChars());
 
     private static readonly HashSet<string> ReservedDeviceNames = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -122,7 +127,7 @@ public sealed class DownloadService : IDownloadService
         }
 
         var received = existing;
-        var lastReport = DateTime.UtcNow;
+        var lastReportTick = Environment.TickCount64;
 
         await using (var destination = new FileStream(
                          partialPath,
@@ -136,19 +141,26 @@ public sealed class DownloadService : IDownloadService
                 .ReadAsStreamAsync(cancellationToken)
                 .ConfigureAwait(false);
 
-            var buffer = new byte[BufferSize];
-            int read;
-            while ((read = await source.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            var buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+            try
             {
-                await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
-                received += read;
-
-                var now = DateTime.UtcNow;
-                if (now - lastReport >= TimeSpan.FromMilliseconds(150))
+                int read;
+                while ((read = await source.ReadAsync(buffer.AsMemory(0, BufferSize), cancellationToken).ConfigureAwait(false)) > 0)
                 {
-                    progress?.Report(new DownloadProgress(package.Moniker, fileName, received, total));
-                    lastReport = now;
+                    await destination.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    received += read;
+
+                    var nowTick = Environment.TickCount64;
+                    if (nowTick - lastReportTick >= ProgressReportIntervalMs)
+                    {
+                        progress?.Report(new DownloadProgress(package.Moniker, fileName, received, total));
+                        lastReportTick = nowTick;
+                    }
                 }
+            }
+            finally
+            {
+                ArrayPool<byte>.Shared.Return(buffer);
             }
         }
 
@@ -255,10 +267,23 @@ public sealed class DownloadService : IDownloadService
     public static string SanitizeFileName(string name)
     {
         var baseName = Path.GetFileName(name.Replace('\\', '/'));
-        var invalid = Path.GetInvalidFileNameChars();
-        var cleaned = new string(baseName.Select(c => invalid.Contains(c) ? '_' : c).ToArray())
-            .Trim()
-            .TrimEnd('.');
+        string cleaned;
+        if (baseName.AsSpan().ContainsAny(InvalidFileNameChars))
+        {
+            cleaned = string.Create(baseName.Length, baseName, static (span, src) =>
+            {
+                for (var i = 0; i < src.Length; i++)
+                {
+                    span[i] = InvalidFileNameChars.Contains(src[i]) ? '_' : src[i];
+                }
+            });
+        }
+        else
+        {
+            cleaned = baseName;
+        }
+
+        cleaned = cleaned.Trim().TrimEnd('.');
 
         if (string.IsNullOrEmpty(cleaned) || cleaned is "." or "..")
         {
