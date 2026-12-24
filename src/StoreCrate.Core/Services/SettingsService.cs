@@ -84,9 +84,9 @@ public sealed class SettingsService : ISettingsService
             settings.Locale = "en-US";
         }
 
-        if (settings.MaxConcurrentDownloads is < 1 or > 8)
+        if (settings.MaxConcurrentDownloads is < 1 or > 4)
         {
-            settings.MaxConcurrentDownloads = 2;
+            settings.MaxConcurrentDownloads = Math.Clamp(settings.MaxConcurrentDownloads, 1, 4);
         }
 
         if (settings.Theme is not ("System" or "Light" or "Dark"))

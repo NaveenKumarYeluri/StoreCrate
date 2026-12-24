@@ -22,6 +22,10 @@ public sealed class SelfUpdateService
     /// <summary>The directory the update is staged in.</summary>
     public string StagingDirectory { get; private set; } = string.Empty;
 
+    private const long MaxExtractedBytes = 512L * 1024 * 1024;
+    private const int MaxArchiveEntries = 2000;
+    private const int MaxCopyRetries = 30;
+
     /// <summary>Downloads and extracts the release zip so it is ready to apply.</summary>
     public async Task DownloadAndStageAsync(AppUpdateInfo update, CancellationToken cancellationToken = default)
     {
@@ -30,7 +34,23 @@ public sealed class SelfUpdateService
             throw new InvalidOperationException("The release does not contain a downloadable package.");
         }
 
-        var root = Path.Combine(Path.GetTempPath(), "StoreCrate-update");
+        if (!GitHubUpdateChecker.IsAllowedGitHubHttpsUrl(update.DownloadUrl))
+        {
+            throw new InvalidOperationException("Update download URL must be an HTTPS GitHub URL.");
+        }
+
+        if (string.IsNullOrWhiteSpace(update.ChecksumUrl) || string.IsNullOrWhiteSpace(update.AssetName))
+        {
+            throw new InvalidOperationException("The release does not include a SHA256SUMS.txt checksum for verification.");
+        }
+
+        if (!GitHubUpdateChecker.IsAllowedGitHubHttpsUrl(update.ChecksumUrl))
+        {
+            throw new InvalidOperationException("Update checksum URL must be an HTTPS GitHub URL.");
+        }
+
+        // Stage inside the per-user local cache directory rather than shared %TEMP%.
+        var root = Path.Combine(AppPaths.CacheDirectory, "update");
         if (Directory.Exists(root))
         {
             Directory.Delete(root, recursive: true);
@@ -48,31 +68,66 @@ public sealed class SelfUpdateService
             await stream.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
         }
 
-        // SEC-1: Compute SHA-256 of the downloaded zip for audit purposes.
-        // TODO SEC-1: verify SHA-256 against a published checksum once release workflow publishes one.
-        using (var sha256 = SHA256.Create())
+        // Verify SHA-256 against the release's published SHA256SUMS.txt before extracting.
+        var checksums = await _httpClient
+            .GetStringAsync(update.ChecksumUrl, cancellationToken)
+            .ConfigureAwait(false);
+        var expectedHex = GitHubUpdateChecker.ParseChecksumForAsset(checksums, update.AssetName);
+        if (string.IsNullOrEmpty(expectedHex))
         {
-            await using var zipStream = File.OpenRead(zipPath);
-            var hashBytes = await sha256.ComputeHashAsync(zipStream, cancellationToken).ConfigureAwait(false);
-            var hashHex = Convert.ToHexString(hashBytes);
-            AppLog.Info($"[SelfUpdate] Downloaded update.zip SHA-256: {hashHex}");
+            throw new InvalidOperationException($"Checksum for '{update.AssetName}' was not found in SHA256SUMS.txt.");
         }
+
+        byte[] actualHash;
+        await using (var zipStream = File.OpenRead(zipPath))
+        {
+            actualHash = await SHA256.HashDataAsync(zipStream, cancellationToken).ConfigureAwait(false);
+        }
+
+        var expectedHash = Convert.FromHexString(expectedHex);
+        if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
+        {
+            throw new InvalidOperationException("Downloaded update failed SHA-256 integrity verification.");
+        }
+
+        AppLog.Info($"[SelfUpdate] Verified {update.AssetName} SHA-256: {Convert.ToHexString(actualHash)}");
 
         var extracted = Path.Combine(root, "new");
 
-        // SEC-2: Manual extraction with path traversal (Zip Slip) protection.
+        // Manual extraction with Zip Slip and Zip bomb protection.
         using (var archive = ZipFile.OpenRead(zipPath))
         {
+            if (archive.Entries.Count > MaxArchiveEntries)
+            {
+                throw new InvalidOperationException("Update archive contains too many entries.");
+            }
+
+            long totalExtracted = 0;
             var extractedFull = Path.GetFullPath(extracted) + Path.DirectorySeparatorChar;
             foreach (ZipArchiveEntry entry in archive.Entries)
             {
-                // Skip directory entries
-                if (entry.FullName.EndsWith('/'))
+                if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
+                {
                     continue;
+                }
+
+                var normalizedName = entry.FullName.Replace('\\', '/');
+                if (Path.IsPathRooted(entry.FullName) || normalizedName.StartsWith('/'))
+                {
+                    throw new InvalidOperationException($"Zip entry '{entry.FullName}' uses a rooted path.");
+                }
 
                 var dest = Path.GetFullPath(Path.Combine(extracted, entry.FullName));
                 if (!dest.StartsWith(extractedFull, StringComparison.OrdinalIgnoreCase))
+                {
                     throw new InvalidOperationException($"Zip entry '{entry.FullName}' would extract outside the target directory.");
+                }
+
+                totalExtracted += entry.Length;
+                if (totalExtracted > MaxExtractedBytes)
+                {
+                    throw new InvalidOperationException("Update archive exceeds the maximum allowed extracted size.");
+                }
 
                 Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
                 entry.ExtractToFile(dest, overwrite: true);
@@ -110,27 +165,32 @@ public sealed class SelfUpdateService
         var script = Path.Combine(StagingDirectory, "update-storecrate.bat");
         var exeName = Path.GetFileName(Environment.ProcessPath) is { Length: > 0 } name ? name : ExeName;
 
-        // SEC-3: Escape target and source paths before embedding in batch script to prevent command injection.
-        var safeTarget = EscapeBatchVar(target.TrimEnd('\\'));
-        var safeSource = EscapeBatchVar(source.TrimEnd('\\'));
+        // Validate paths/filename before embedding in a cmd.exe batch script.
+        var safeTarget = ValidateBatchPath(target.TrimEnd('\\'));
+        var safeSource = ValidateBatchPath(source.TrimEnd('\\'));
+        var safeStaging = ValidateBatchPath(StagingDirectory.TrimEnd('\\'));
+        var safeExe = ValidateBatchPath(exeName);
 
-        // The copy loop retries while StoreCrate.exe is still locked by the running
-        // instance, so there is no need to watch the process id.
         var lines = new[]
         {
             "@echo off",
             "setlocal",
             $"set \"TARGET={safeTarget}\"",
             $"set \"SOURCE={safeSource}\"",
+            $"set \"STAGING={safeStaging}\"",
+            "set /a TRIES=0",
             "ping -n 3 127.0.0.1 >nul",
             ":copyloop",
+            "set /a TRIES+=1",
             "xcopy /Y /E /I \"%SOURCE%\\*\" \"%TARGET%\\\" >nul 2>&1",
             "if errorlevel 1 (",
+            $"  if %TRIES% GEQ {MaxCopyRetries} goto cleanup",
             "  ping -n 2 127.0.0.1 >nul",
             "  goto copyloop",
             ")",
-            $"start \"\" \"%TARGET%\\{exeName}\"",
-            "rd /S /Q \"%TEMP%\\StoreCrate-update\"",
+            $"start \"\" \"%TARGET%\\{safeExe}\"",
+            ":cleanup",
+            "rd /S /Q \"%STAGING%\"",
         };
 
         File.WriteAllText(script, string.Join(Environment.NewLine, lines));
@@ -148,14 +208,18 @@ public sealed class SelfUpdateService
     }
 
     /// <summary>
-    /// Escapes a value for safe embedding in a batch file variable assignment.
-    /// Throws if the value contains newline characters that could break out of the assignment.
+    /// Validates a value for safe embedding in a batch file double-quoted variable assignment.
+    /// Rejects metacharacters that can break out of quotes or expand environment variables in cmd.exe.
     /// </summary>
-    private static string EscapeBatchVar(string value)
+    private static string ValidateBatchPath(string value)
     {
-        if (value.IndexOfAny(new[] { '\r', '\n' }) >= 0)
+        if (string.IsNullOrEmpty(value) ||
+            value.IndexOfAny(['\r', '\n', '"', '%', '^', '&', '|', '<', '>']) >= 0)
+        {
             throw new InvalidOperationException("Update path contains illegal characters.");
-        return value.Replace("\"", "\\\"");
+        }
+
+        return value;
     }
 
     private static string ExeName => "StoreCrate.exe";

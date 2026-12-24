@@ -59,14 +59,15 @@ public sealed class DialogService
 
     public void OpenUrl(string? url)
     {
-        if (string.IsNullOrWhiteSpace(url))
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))
         {
             return;
         }
 
         try
         {
-            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(url)
+            System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(uri.AbsoluteUri)
             {
                 UseShellExecute = true,
             });

@@ -57,6 +57,8 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
             }
 
             string? downloadUrl = null;
+            string? assetName = null;
+            string? checksumUrl = null;
             if (root.TryGetProperty("assets", out var assets) && assets.ValueKind == JsonValueKind.Array)
             {
                 var architecture = System.Runtime.InteropServices.RuntimeInformation.ProcessArchitecture switch
@@ -67,10 +69,30 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
                 };
 
                 string? fallback = null;
+                string? fallbackName = null;
                 foreach (var asset in assets.EnumerateArray())
                 {
                     var name = asset.TryGetProperty("name", out var nameElement) ? nameElement.GetString() : null;
-                    if (name is null || !name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
+                    if (name is null)
+                    {
+                        continue;
+                    }
+
+                    var candidateUrl = asset.TryGetProperty("browser_download_url", out var urlElement)
+                        ? urlElement.GetString()
+                        : null;
+
+                    if (string.Equals(name, "SHA256SUMS.txt", StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (IsAllowedGitHubHttpsUrl(candidateUrl))
+                        {
+                            checksumUrl = candidateUrl;
+                        }
+
+                        continue;
+                    }
+
+                    if (!name.EndsWith(".zip", StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }
@@ -82,20 +104,30 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
                         continue;
                     }
 
-                    fallback ??= asset.TryGetProperty("browser_download_url", out var fallbackUrlElement)
-                        ? fallbackUrlElement.GetString()
-                        : null;
+                    if (!IsAllowedGitHubHttpsUrl(candidateUrl))
+                    {
+                        continue;
+                    }
+
+                    if (fallback is null)
+                    {
+                        fallback = candidateUrl;
+                        fallbackName = name;
+                    }
 
                     if (name.Contains($"win-{architecture}", StringComparison.OrdinalIgnoreCase))
                     {
-                        downloadUrl = asset.TryGetProperty("browser_download_url", out var urlElement)
-                            ? urlElement.GetString()
-                            : null;
+                        downloadUrl = candidateUrl;
+                        assetName = name;
                         break;
                     }
                 }
 
-                downloadUrl ??= fallback;
+                if (downloadUrl is null)
+                {
+                    downloadUrl = fallback;
+                    assetName = fallbackName;
+                }
             }
 
             return new AppUpdateInfo(
@@ -103,12 +135,63 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
                 tag,
                 root.TryGetProperty("html_url", out var htmlUrl) ? htmlUrl.GetString() : null,
                 root.TryGetProperty("body", out var body) ? body.GetString() : null,
-                downloadUrl);
+                downloadUrl,
+                assetName,
+                checksumUrl);
         }
         catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException)
         {
             _logger?.LogInformation(ex, "Update check failed.");
             return null;
         }
+    }
+
+    public static bool IsAllowedGitHubHttpsUrl(string? url)
+    {
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            return false;
+        }
+
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        return uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) ||
+               uri.Host.Equals("objects.githubusercontent.com", StringComparison.OrdinalIgnoreCase) ||
+               uri.Host.Equals("raw.githubusercontent.com", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static string? ParseChecksumForAsset(string checksumFileContent, string assetName)
+    {
+        if (string.IsNullOrWhiteSpace(checksumFileContent) || string.IsNullOrWhiteSpace(assetName))
+        {
+            return null;
+        }
+
+        foreach (var rawLine in checksumFileContent.Split(['\r', '\n'], StringSplitOptions.RemoveEmptyEntries))
+        {
+            var line = rawLine.Trim();
+            if (line.Length < 66)
+            {
+                continue;
+            }
+
+            var separator = line.IndexOfAny([' ', '\t']);
+            if (separator != 64)
+            {
+                continue;
+            }
+
+            var hash = line[..64];
+            var file = line[(separator + 1)..].Trim().TrimStart('*');
+            if (string.Equals(file, assetName, StringComparison.OrdinalIgnoreCase))
+            {
+                return hash;
+            }
+        }
+
+        return null;
     }
 }

@@ -6,7 +6,9 @@ public sealed record AppUpdateInfo(
     string Tag,
     string? ReleaseUrl,
     string? Notes,
-    string? DownloadUrl);
+    string? DownloadUrl,
+    string? AssetName = null,
+    string? ChecksumUrl = null);
 
 /// <summary>Checks GitHub Releases for a newer version of StoreCrate.</summary>
 public interface IUpdateChecker

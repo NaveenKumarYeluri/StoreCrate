@@ -254,7 +254,7 @@ public sealed partial class DownloadManager : ObservableObject
                 item.StatusText = "Downloading";
                 item.DetailText = "Preparing download";
 
-                var directory = Path.Combine(_settings.DownloadDirectory, item.ProductId);
+                var directory = ResolveProductStagingDirectory(item.ProductId);
                 Directory.CreateDirectory(directory);
                 item.StagingDirectory = directory;
 
@@ -390,13 +390,42 @@ public sealed partial class DownloadManager : ObservableObject
         OnPropertyChanged(nameof(HasItems));
     }
 
-    private static void TryDelete(string directory)
+    private string ResolveProductStagingDirectory(string productId)
+    {
+        var root = Path.GetFullPath(_settings.DownloadDirectory);
+        var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+        var safeSegment = DownloadService.SanitizeFileName(productId);
+        var candidate = Path.GetFullPath(Path.Combine(root, safeSegment));
+
+        if (!candidate.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException($"Invalid product staging directory for '{productId}'.");
+        }
+
+        return candidate;
+    }
+
+    private void TryDelete(string directory)
     {
         try
         {
-            if (Directory.Exists(directory))
+            var root = Path.GetFullPath(_settings.DownloadDirectory);
+            var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar)
+                ? root
+                : root + Path.DirectorySeparatorChar;
+            var target = Path.GetFullPath(directory);
+
+            // Never delete outside the configured download staging root.
+            if (!target.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
             {
-                Directory.Delete(directory, recursive: true);
+                return;
+            }
+
+            if (Directory.Exists(target))
+            {
+                Directory.Delete(target, recursive: true);
             }
         }
         catch
