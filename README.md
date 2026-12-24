@@ -71,10 +71,10 @@ Microsoft account.
 2. Download one of the four `win-x64` packages:
    - **Self-contained (no .NET runtime required — recommended):**
      - `StoreCrate-<version>-win-x64-setup.exe` — installer (Start Menu / optional Desktop shortcut).
-     - `StoreCrate-<version>-win-x64.zip` — portable single-file executable.
+     - `StoreCrate-<version>-win-x64-portable.zip` — portable single-file executable.
    - **Framework-dependent (smaller; requires [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)):**
      - `StoreCrate-<version>-win-x64-framework-dependent-setup.exe` — installer.
-     - `StoreCrate-<version>-win-x64-framework-dependent.zip` — portable folder.
+     - `StoreCrate-<version>-win-x64-framework-dependent-portable.zip` — portable folder.
 3. Verify the download against `SHA256SUMS.txt` (optional but recommended).
 4. Run the installer, or extract the portable archive anywhere and run `StoreCrate.exe`.
 

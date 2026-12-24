@@ -90,7 +90,7 @@ docs/
 5. **Identity matching in `PackageResolver`**:
    - Never fall back to picking a framework package as the main package when the product's identity has no compatible package.
 6. **Self-update security**:
-   - Every release MUST keep the self-contained portable zip named `StoreCrate-<version>-win-x64.zip` and include `SHA256SUMS.txt`. `SelfUpdateService` requires HTTPS GitHub URLs and verifies SHA-256 via `CryptographicOperations.FixedTimeEquals` before extracting.
+   - Every release MUST keep the self-contained portable zip named `StoreCrate-<version>-win-x64-portable.zip` (matches `GitHubUpdateChecker`: `.zip`, contains `win-x64`, excludes `framework-dependent`) and include `SHA256SUMS.txt`. `SelfUpdateService` requires HTTPS GitHub URLs and verifies SHA-256 via `CryptographicOperations.FixedTimeEquals` before extracting.
 7. **Path & URL safety**:
    - Sanitize external file/dir names with `DownloadService.SanitizeFileName` and verify `Path.GetFullPath(...)` containment before creating/deleting files.
    - `DialogService.OpenUrl` allows only `http`/`https`.
@@ -102,8 +102,8 @@ docs/
 ## Release artifacts (`.github/workflows/release.yml`)
 Triggered by pushing an annotated tag `v<major>.<minor>.<patch>` after bumping `VersionPrefix` in `Directory.Build.props`.
 Publishes:
-- `StoreCrate-<ver>-win-x64.zip` (self-contained portable — **used by in-app self-update**)
+- `StoreCrate-<ver>-win-x64-portable.zip` (self-contained portable — **used by in-app self-update**)
 - `StoreCrate-<ver>-win-x64-setup.exe` (self-contained installer)
-- `StoreCrate-<ver>-win-x64-framework-dependent.zip` (framework-dependent portable, requires .NET 11)
+- `StoreCrate-<ver>-win-x64-framework-dependent-portable.zip` (framework-dependent portable, requires .NET 11)
 - `StoreCrate-<ver>-win-x64-framework-dependent-setup.exe` (framework-dependent installer, checks .NET 11 Desktop Runtime)
 - `SHA256SUMS.txt` (SHA-256 hashes for all artifacts + `self-contained/StoreCrate.exe`)
