@@ -102,7 +102,7 @@
           <Grid ColumnDefinitions="240,*">
             <StackPanel Spacing="2">
               <TextBlock Text="Update installed apps automatically" Classes="h3" />
-              <TextBlock Text="Check installed apps against the Store catalog at launch and queue newer versions for download." Classes="caption" />
+              <TextBlock Text="Check installed apps at launch and download newer versions. Updates wait in Downloads until you click Install." Classes="caption" />
             </StackPanel>
             <ToggleSwitch Grid.Column="1" IsChecked="{Binding AutomaticallyUpdateApps}" />
           </Grid>

@@ -9,5 +9,6 @@ public interface IAppInstaller
         InstallPlan plan,
         IReadOnlyList<DownloadedPackage> packages,
         IProgress<double>? progress = null,
-        CancellationToken cancellationToken = default);
+        CancellationToken cancellationToken = default,
+        bool forceShutdown = false);
 }

@@ -16,6 +16,10 @@
                      FontSize="13" />
         </StackPanel>
         <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center">
+          <Button Classes="primary"
+                  Content="Install all"
+                  Command="{Binding InstallAllReadyCommand}"
+                  IsVisible="{Binding Manager.HasReadyToInstall}" />
           <Button Classes="ghost"
                   Content="Open folder"
                   Command="{Binding OpenFolderCommand}" />
@@ -25,6 +29,13 @@
                   IsEnabled="{Binding Manager.HasCompleted}" />
         </StackPanel>
       </Grid>
+
+      <Border Classes="soft" IsVisible="{Binding Manager.HasReadyToInstall}" Margin="0,4,0,0">
+        <TextBlock Text="Downloaded updates are waiting for your approval so running apps are never restarted while you work. Click Install when you're ready."
+                   FontSize="12.5"
+                   TextWrapping="Wrap"
+                   Foreground="{DynamicResource TextSecondaryBrush}" />
+      </Border>
 
       <Border Classes="soft" IsVisible="{Binding Manager.HasActive}" Margin="0,4,0,0">
         <TextBlock Text="Keep this window open while packages install. Windows may ask you to confirm the installation."
@@ -86,6 +97,18 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Spacing="8" VerticalAlignment="Center" Margin="14,0,0,0">
+                  <Button Classes="primary"
+                          Content="Install"
+                          Padding="12,6"
+                          MinHeight="32"
+                          IsVisible="{Binding CanInstall}"
+                          Command="{Binding InstallCommand}" />
+                  <Button Classes="ghost"
+                          Content="Dismiss"
+                          Padding="12,6"
+                          MinHeight="32"
+                          IsVisible="{Binding CanDismiss}"
+                          Command="{Binding DismissCommand}" />
                   <Button Classes="secondary"
                           Content="Open"
                           Padding="12,6"

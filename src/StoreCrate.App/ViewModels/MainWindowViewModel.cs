@@ -44,7 +44,10 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         _navigation.BackRequested += OnBackRequested;
         _downloads.PropertyChanged += (_, args) =>
         {
-            if (args.PropertyName is nameof(DownloadManager.ActiveCount) or nameof(DownloadManager.HasActive))
+            if (args.PropertyName is nameof(DownloadManager.ActiveCount)
+                or nameof(DownloadManager.HasActive)
+                or nameof(DownloadManager.ReadyToInstallCount)
+                or nameof(DownloadManager.HasReadyToInstall))
             {
                 UpdateDownloadBadge();
             }
@@ -261,7 +264,7 @@ public sealed partial class MainWindowViewModel : ViewModelBase
         var downloads = NavItems.FirstOrDefault(i => i.Target == NavigationTarget.Downloads);
         if (downloads is not null)
         {
-            downloads.Badge = _downloads.ActiveCount;
+            downloads.Badge = _downloads.ActiveCount + _downloads.ReadyToInstallCount;
         }
     }
 
@@ -325,9 +328,9 @@ public sealed partial class MainWindowViewModel : ViewModelBase
                 {
                     var packages = await fe3.GetPackagesAsync(update.Product.WuCategoryId);
                     var plan = resolver.Resolve(update.Product, packages);
-                    _downloads.Enqueue(plan);
+                    _downloads.Enqueue(plan, autoInstall: false);
                     queued++;
-                    AppLog.Info($"Automatic app update: queued {update.Product.Title} ({plan.AllPackages.Count} package(s)).");
+                    AppLog.Info($"Automatic app update: queued {update.Product.Title} for download ({plan.AllPackages.Count} package(s); awaiting user install).");
                 }
                 catch (Exception ex)
                 {

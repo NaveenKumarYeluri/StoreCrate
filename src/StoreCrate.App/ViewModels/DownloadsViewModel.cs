@@ -58,10 +58,15 @@ public sealed partial class DownloadsViewModel : ViewModelBase
 
     private void AttachItemHandlers(DownloadItem item)
     {
+        item.InstallHandler ??= Manager.InstallAsync;
+        item.DismissHandler ??= Manager.Dismiss;
         item.OpenHandler ??= Manager.LaunchAsync;
         item.CancelHandler ??= Manager.Cancel;
         item.RetryHandler ??= Manager.Retry;
     }
+
+    [RelayCommand]
+    private void InstallAllReady() => Manager.InstallAllReady();
 
     [RelayCommand]
     private void ClearCompleted() => Manager.ClearCompleted();

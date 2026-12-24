@@ -36,24 +36,38 @@ public sealed partial class DownloadManager : ObservableObject
     [ObservableProperty]
     private int _activeCount;
 
+    [ObservableProperty]
+    private int _readyToInstallCount;
+
     public bool HasItems => Items.Count > 0;
 
     public bool HasActive => ActiveCount > 0;
 
-    public bool HasCompleted => Items.Any(i => i.IsCompleted);
+    public bool HasReadyToInstall => ReadyToInstallCount > 0;
 
-    public DownloadItem Enqueue(InstallPlan plan)
+    public bool HasCompleted => Items.Any(i => i.State is DownloadState.Completed or DownloadState.Failed or DownloadState.Cancelled);
+
+    public DownloadItem Enqueue(InstallPlan plan, bool autoInstall = true)
     {
-        var running = Items.FirstOrDefault(i =>
-            i.IsActive && string.Equals(i.ProductId, plan.Product.ProductId, StringComparison.OrdinalIgnoreCase));
+        var existing = Items.FirstOrDefault(i =>
+            (i.IsActive || i.IsReadyToInstall) &&
+            string.Equals(i.ProductId, plan.Product.ProductId, StringComparison.OrdinalIgnoreCase));
 
-        if (running is not null)
+        if (existing is not null)
         {
-            return running;
+            // If a user explicitly requests install on an already-staged auto-update, start installing it now.
+            if (autoInstall && existing.IsReadyToInstall)
+            {
+                _ = InstallAsync(existing);
+            }
+
+            return existing;
         }
 
-        var item = new DownloadItem(plan)
+        var item = new DownloadItem(plan, autoInstall)
         {
+            InstallHandler = InstallAsync,
+            DismissHandler = Dismiss,
             CancelHandler = Cancel,
             RetryHandler = Retry,
             OpenHandler = LaunchAsync,
@@ -62,6 +76,30 @@ public sealed partial class DownloadManager : ObservableObject
         OnPropertyChanged(nameof(HasItems));
         _ = ProcessAsync(item);
         return item;
+    }
+
+    public void Dismiss(DownloadItem item)
+    {
+        if (item.IsActive)
+        {
+            return;
+        }
+
+        Items.Remove(item);
+        if (!_settings.Current.KeepDownloadedPackages && !string.IsNullOrEmpty(item.StagingDirectory))
+        {
+            TryDelete(item.StagingDirectory);
+        }
+
+        Recalculate();
+    }
+
+    public void InstallAllReady()
+    {
+        foreach (var item in Items.Where(i => i.IsReadyToInstall).ToList())
+        {
+            _ = InstallAsync(item);
+        }
     }
 
     public void Cancel(DownloadItem item)
@@ -79,6 +117,14 @@ public sealed partial class DownloadManager : ObservableObject
             return;
         }
 
+        // Reuse already-downloaded packages if they are still on disk.
+        if (item.DownloadedPackages is { Count: > 0 } cached && cached.All(p => File.Exists(p.FilePath)))
+        {
+            _ = InstallAsync(item);
+            return;
+        }
+
+        item.DownloadedPackages = null;
         item.Progress = 0;
         item.ErrorMessage = null;
         item.State = DownloadState.Queued;
@@ -89,13 +135,12 @@ public sealed partial class DownloadManager : ObservableObject
 
     public void ClearCompleted()
     {
-        foreach (var item in Items.Where(i => !i.IsActive).ToList())
+        foreach (var item in Items.Where(i => !i.IsActive && !i.IsReadyToInstall).ToList())
         {
             Items.Remove(item);
         }
 
-        OnPropertyChanged(nameof(HasItems));
-        OnPropertyChanged(nameof(HasCompleted));
+        Recalculate();
     }
 
     public void OpenDownloadsFolder() =>
@@ -136,6 +181,63 @@ public sealed partial class DownloadManager : ObservableObject
         }
     }
 
+    public async Task InstallAsync(DownloadItem item)
+    {
+        if (item is null || item.IsActive || item.IsCompleted)
+        {
+            return;
+        }
+
+        if (item.DownloadedPackages is not { Count: > 0 } downloaded ||
+            !downloaded.All(p => File.Exists(p.FilePath)))
+        {
+            item.DownloadedPackages = null;
+            Retry(item);
+            return;
+        }
+
+        var cancellation = new CancellationTokenSource();
+        _cancellations[item] = cancellation;
+        item.ErrorMessage = null;
+        Recalculate();
+
+        try
+        {
+            await _gate.WaitAsync(cancellation.Token).ConfigureAwait(true);
+
+            try
+            {
+                await RunInstallStepAsync(item, downloaded, item.StagingDirectory, cancellation.Token)
+                    .ConfigureAwait(true);
+            }
+            finally
+            {
+                _gate.Release();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            item.State = DownloadState.ReadyToInstall;
+            item.StatusText = "Ready to install";
+            item.DetailText = "Update cancelled. Files are still staged — click Install when ready.";
+        }
+        catch (Exception ex)
+        {
+            var message = ErrorDetails.Describe(ex);
+            AppLog.Error($"Install for {item.ProductId} failed: {message}", ex);
+            item.State = DownloadState.Failed;
+            item.StatusText = "Install failed";
+            item.DetailText = message;
+            item.ErrorMessage = message;
+        }
+        finally
+        {
+            _cancellations.TryRemove(item, out _);
+            cancellation.Dispose();
+            Recalculate();
+        }
+    }
+
     private async Task ProcessAsync(DownloadItem item)
     {
         var cancellation = new CancellationTokenSource();
@@ -154,6 +256,7 @@ public sealed partial class DownloadManager : ObservableObject
 
                 var directory = Path.Combine(_settings.DownloadDirectory, item.ProductId);
                 Directory.CreateDirectory(directory);
+                item.StagingDirectory = directory;
 
                 var downloadService = _services.GetRequiredService<IDownloadService>();
                 var packages = item.Plan.AllPackages;
@@ -180,44 +283,18 @@ public sealed partial class DownloadManager : ObservableObject
                 }
 
                 item.Progress = 100;
-                item.State = DownloadState.Installing;
-                item.StatusText = "Installing";
-                item.DetailText = "Registering packages with Windows";
+                item.DownloadedPackages = downloaded;
 
-                var installer = _services.GetRequiredService<IAppInstaller>();
-                var installProgress = new DispatcherProgress<double>(fraction =>
+                if (!item.AutoInstall)
                 {
-                    item.Progress = Math.Clamp(fraction * 100, 0, 100);
-                    item.DetailText = $"Installing · {fraction * 100:0}%";
-                });
+                    item.State = DownloadState.ReadyToInstall;
+                    item.StatusText = "Ready to install";
+                    item.DetailText = "Downloaded. Click Install when ready (close the app first if it is running).";
+                    return;
+                }
 
-                var result = await installer
-                    .InstallAsync(item.Plan, downloaded, installProgress, cancellation.Token)
+                await RunInstallStepAsync(item, downloaded, directory, cancellation.Token)
                     .ConfigureAwait(true);
-
-                if (result.IsSuccess)
-                {
-                    item.Progress = 100;
-                    item.State = DownloadState.Completed;
-                    item.StatusText = "Installed";
-                    item.DetailText = result.Message;
-
-                    if (!_settings.Current.KeepDownloadedPackages)
-                    {
-                        TryDelete(directory);
-                    }
-
-                    InstallCompleted?.Invoke(this, item.Plan.Product);
-                }
-                else
-                {
-                    item.State = DownloadState.Failed;
-                    item.StatusText = result.Status == InstallStatus.NeedsAttention
-                        ? "Needs attention"
-                        : "Install failed";
-                    item.DetailText = result.Message;
-                    item.ErrorMessage = result.Message;
-                }
             }
             finally
             {
@@ -242,14 +319,73 @@ public sealed partial class DownloadManager : ObservableObject
         finally
         {
             _cancellations.TryRemove(item, out _);
+            cancellation.Dispose();
             Recalculate();
+        }
+    }
+
+    private async Task RunInstallStepAsync(
+        DownloadItem item,
+        IReadOnlyList<DownloadedPackage> downloaded,
+        string? directory,
+        CancellationToken cancellationToken)
+    {
+        item.State = DownloadState.Installing;
+        item.StatusText = "Installing";
+        item.DetailText = "Registering packages with Windows";
+
+        var installer = _services.GetRequiredService<IAppInstaller>();
+        var installProgress = new DispatcherProgress<double>(fraction =>
+        {
+            item.Progress = Math.Clamp(fraction * 100, 0, 100);
+            item.DetailText = $"Installing · {fraction * 100:0}%";
+        });
+
+        var result = await installer
+            .InstallAsync(item.Plan, downloaded, installProgress, cancellationToken, forceShutdown: false)
+            .ConfigureAwait(true);
+
+        if (result.IsSuccess)
+        {
+            item.Progress = 100;
+            item.State = DownloadState.Completed;
+            item.StatusText = "Installed";
+            item.DetailText = result.Message;
+            item.DownloadedPackages = null;
+
+            if (!_settings.Current.KeepDownloadedPackages && !string.IsNullOrEmpty(directory))
+            {
+                TryDelete(directory);
+            }
+
+            InstallCompleted?.Invoke(this, item.Plan.Product);
+        }
+        else if (string.Equals(result.ErrorCode, "0x80073D02", StringComparison.OrdinalIgnoreCase))
+        {
+            // App is currently running — keep staged packages and let the user install once closed.
+            item.Progress = 100;
+            item.State = DownloadState.ReadyToInstall;
+            item.StatusText = "App is running";
+            item.DetailText = "Close this app, then click Install to apply the update.";
+            item.ErrorMessage = null;
+        }
+        else
+        {
+            item.State = DownloadState.Failed;
+            item.StatusText = result.Status == InstallStatus.NeedsAttention
+                ? "Needs attention"
+                : "Install failed";
+            item.DetailText = result.Message;
+            item.ErrorMessage = result.Message;
         }
     }
 
     private void Recalculate()
     {
         ActiveCount = Items.Count(i => i.IsActive);
+        ReadyToInstallCount = Items.Count(i => i.IsReadyToInstall);
         OnPropertyChanged(nameof(HasActive));
+        OnPropertyChanged(nameof(HasReadyToInstall));
         OnPropertyChanged(nameof(HasCompleted));
         OnPropertyChanged(nameof(HasItems));
     }

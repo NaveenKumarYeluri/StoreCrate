@@ -23,7 +23,8 @@ public sealed class PackageInstaller : IAppInstaller
         InstallPlan plan,
         IReadOnlyList<DownloadedPackage> packages,
         IProgress<double>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool forceShutdown = false)
     {
         ArgumentNullException.ThrowIfNull(plan);
         ArgumentNullException.ThrowIfNull(packages);
@@ -58,6 +59,7 @@ public sealed class PackageInstaller : IAppInstaller
                     mainPath,
                     dependencyPaths,
                     progress,
+                    forceShutdown,
                     cancellationToken)
                 .ConfigureAwait(false);
 
@@ -66,9 +68,15 @@ public sealed class PackageInstaller : IAppInstaller
                 return result;
             }
 
+            // Do not invoke PowerShell fallback with forced shutdown when the app is simply running.
+            if (!forceShutdown && string.Equals(result.ErrorCode, "0x80073D02", StringComparison.OrdinalIgnoreCase))
+            {
+                return result;
+            }
+
             _logger?.LogWarning("PackageManager install failed ({Code}): {Message}", result.ErrorCode, result.Message);
 
-            var fallback = await InstallWithPowerShellAsync(mainPath, dependencyPaths, cancellationToken)
+            var fallback = await InstallWithPowerShellAsync(mainPath, dependencyPaths, forceShutdown, cancellationToken)
                 .ConfigureAwait(false);
 
             return fallback.IsSuccess
@@ -91,9 +99,10 @@ public sealed class PackageInstaller : IAppInstaller
         string mainPath,
         IReadOnlyList<string> dependencies,
         IProgress<double>? progress,
+        bool forceShutdown,
         CancellationToken cancellationToken)
     {
-        var options = new AddPackageOptions { ForceTargetAppShutdown = true };
+        var options = new AddPackageOptions { ForceTargetAppShutdown = forceShutdown };
         foreach (var dependency in dependencies)
         {
             options.DependencyPackageUris.Add(new Uri(Path.GetFullPath(dependency)));
@@ -165,6 +174,7 @@ public sealed class PackageInstaller : IAppInstaller
     private static async Task<InstallResult> InstallWithPowerShellAsync(
         string mainPath,
         IReadOnlyList<string> dependencies,
+        bool forceShutdown,
         CancellationToken cancellationToken)
     {
         var script = new StringBuilder();
@@ -177,7 +187,12 @@ public sealed class PackageInstaller : IAppInstaller
             script.Append(string.Join(",", dependencies.Select(d => $"'{Escape(d)}'")));
         }
 
-        script.AppendLine(" -ForceApplicationShutdown");
+        if (forceShutdown)
+        {
+            script.Append(" -ForceApplicationShutdown");
+        }
+
+        script.AppendLine();
         script.AppendLine("exit 0");
 
         PowerShellResult result;

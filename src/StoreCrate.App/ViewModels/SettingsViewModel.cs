@@ -132,7 +132,7 @@ public sealed partial class SettingsViewModel : ViewModelBase
     [RelayCommand]
     private async Task CheckForUpdatesAsync()
     {
-        UpdateStatusText = "Checking GitHub Releasesâ€¦";
+        UpdateStatusText = "Checking GitHub Releases…";
 
         try
         {
