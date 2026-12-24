@@ -45,10 +45,11 @@ endorsed by, or supported by Microsoft.
 - **Install / launch / uninstall** — uses `PackageManager` first, with an
   `Add-AppxPackage` fallback for difficult images.
 - **Installed apps** — filter, launch, jump to the Store page, or remove apps.
-- **App updates** — one-click updates for installed apps from the Installed page,
-  or fully automatic checks at launch (can be turned off in Settings).
-- **Self-update** — one click downloads a newer StoreCrate release, swaps the
-  binary and restarts the app.
+- **App updates** — one-click updates from the Installed page, or automatic
+  background checks at launch that download updates into **Downloads** and wait
+  for you to click **Install** so running apps are never restarted unexpectedly.
+- **Self-update** — one click downloads a newer StoreCrate release, verifies its
+  SHA-256 checksum, swaps the binary, and restarts the app.
 - **Settings** — theme, market/locale, staging folder, concurrency, and update
   checks.
 - **CLI** — the same pipeline, scriptable for troubleshooting.
@@ -59,7 +60,7 @@ endorsed by, or supported by Microsoft.
 |---|---|
 | OS | Windows 10 version 2004 (build 19041) or newer, or Windows 11 |
 | Architecture | x64 (self-contained build); x86/ARM64 when built from source |
-| Runtime | None for the self-contained build. The framework-dependent build needs the [.NET 8 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/8.0) |
+| Runtime | None for the self-contained builds. Framework-dependent builds need the [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0) |
 
 StoreCrate does not need the Microsoft Store, App Installer, `winget`, or a
 Microsoft account.
@@ -67,11 +68,15 @@ Microsoft account.
 ## Install
 
 1. Open the [Releases](https://github.com/NaveenKumarYeluri/StoreCrate/releases) page.
-2. Download one of:
-   - `StoreCrate-<version>-win-x64.zip` — self-contained, recommended.
-   - `StoreCrate-<version>-win-x64-framework-dependent.zip` — smaller, needs .NET 8.
+2. Download one of the four `win-x64` packages:
+   - **Self-contained (no .NET runtime required — recommended):**
+     - `StoreCrate-<version>-win-x64-setup.exe` — installer (Start Menu / optional Desktop shortcut).
+     - `StoreCrate-<version>-win-x64.zip` — portable single-file executable.
+   - **Framework-dependent (smaller; requires [.NET 11 Desktop Runtime](https://dotnet.microsoft.com/download/dotnet/11.0)):**
+     - `StoreCrate-<version>-win-x64-framework-dependent-setup.exe` — installer.
+     - `StoreCrate-<version>-win-x64-framework-dependent.zip` — portable folder.
 3. Verify the download against `SHA256SUMS.txt` (optional but recommended).
-4. Extract the archive anywhere and run `StoreCrate.exe`.
+4. Run the installer, or extract the portable archive anywhere and run `StoreCrate.exe`.
 
 Windows may show a SmartScreen prompt because the binaries are not code-signed.
 Choose **More info → Run anyway** if you trust the build.
@@ -119,7 +124,7 @@ dotnet run --project src/StoreCrate.Cli -- install 9NCBCSZSJRSB
 
 Prerequisites:
 
-- [.NET 8 SDK](https://dotnet.microsoft.com/download/dotnet/8.0)
+- [.NET 11 SDK](https://dotnet.microsoft.com/download/dotnet/11.0) (or a portable SDK in `%TEMP%\dotnet11` — see [AGENTS.md](AGENTS.md))
 - Windows 10/11
 
 ```powershell

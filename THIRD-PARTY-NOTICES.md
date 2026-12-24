@@ -8,23 +8,22 @@ and attribution. It is provided for convenience and is not legal advice.
 
 | Package | Version | License | Author / project |
 |---|---|---|---|
-| Avalonia | 11.2.5 | MIT | AvaloniaUI — https://avaloniaui.net/ |
-| Avalonia.Desktop | 11.2.5 | MIT | AvaloniaUI |
-| Avalonia.Fonts.Inter | 11.2.5 | MIT | AvaloniaUI (Inter font: SIL Open Font License 1.1) |
-| Avalonia.Diagnostics | 11.2.5 | MIT | AvaloniaUI |
-| FluentAvaloniaUI | 2.4.1 | MIT | amwx — https://github.com/amwx/FluentAvalonia |
+| Avalonia | 12.2.2 | MIT | AvaloniaUI — https://avaloniaui.net/ |
+| Avalonia.Desktop | 12.2.2 | MIT | AvaloniaUI |
+| Avalonia.Fonts.Inter | 12.2.2 | MIT | AvaloniaUI (Inter font: SIL Open Font License 1.1) |
+| AvaloniaUI.DiagnosticsSupport | 2.2.3 | MIT | AvaloniaUI (Debug only) |
+| FluentAvaloniaUI | 3.1.0 | MIT | amwx — https://github.com/amwx/FluentAvalonia |
 | CommunityToolkit.Mvvm | 8.4.2 | MIT | .NET Foundation — https://github.com/CommunityToolkit/dotnet |
-| Microsoft.Extensions.DependencyInjection | 8.0.1 | MIT | .NET Foundation |
-| Microsoft.Extensions.Http | 8.0.1 | MIT | .NET Foundation |
-| Microsoft.Extensions.Logging | 8.0.1 | MIT | .NET Foundation |
-| Microsoft.Extensions.Logging.Abstractions | 8.0.1 | MIT | .NET Foundation |
-| Microsoft.Extensions.Logging.Console | 8.0.1 | MIT | .NET Foundation |
-| Newtonsoft.Json | 13.0.3 | MIT | James Newton-King — https://www.newtonsoft.com/json |
+| Microsoft.Extensions.DependencyInjection | 11.0.1 | MIT | .NET Foundation |
+| Microsoft.Extensions.Http | 11.0.1 | MIT | .NET Foundation |
+| Microsoft.Extensions.Logging | 11.0.1 | MIT | .NET Foundation |
+| Microsoft.Extensions.Logging.Console | 11.0.1 | MIT | .NET Foundation |
+| Newtonsoft.Json | 13.0.4 | MIT | James Newton-King — https://www.newtonsoft.com/json |
 | StoreLib | 1.2.1 | MPL-2.0 | TitleOS — https://github.com/TitleOS/StoreLib |
-| xunit | 2.5.3 | Apache-2.0 | .NET Foundation — https://xunit.net/ |
-| xunit.runner.visualstudio | 2.5.3 | Apache-2.0 | .NET Foundation |
-| Microsoft.NET.Test.Sdk | 17.8.0 | MIT | .NET Foundation |
-| coverlet.collector | 6.0.0 | MIT | Coverlet — https://github.com/coverlet-coverage/coverlet |
+| xunit | 2.9.3 | Apache-2.0 | .NET Foundation — https://xunit.net/ |
+| xunit.runner.visualstudio | 4.0.2 | Apache-2.0 | .NET Foundation |
+| Microsoft.NET.Test.Sdk | 18.13.0 | MIT | .NET Foundation |
+| coverlet.collector | 10.1.1 | MIT | Coverlet — https://github.com/coverlet-coverage/coverlet |
 
 ## StoreLib (MPL-2.0)
 

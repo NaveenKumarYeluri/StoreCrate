@@ -15,7 +15,7 @@ pull requests are appreciated.
 Requirements:
 
 - Windows 10 version 2004+ or Windows 11
-- .NET 8 SDK
+- .NET 11 SDK (releases are built in GitHub Actions; for local builds without a global SDK install, see [AGENTS.md](AGENTS.md))
 
 ```powershell
 git clone https://github.com/NaveenKumarYeluri/StoreCrate.git
