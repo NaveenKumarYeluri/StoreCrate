@@ -72,5 +72,22 @@ public class SecurityTests
         Assert.Equal(hash1, GitHubUpdateChecker.ParseChecksumForAsset(content, "StoreCrate-0.2.1-win-x64.zip"));
         Assert.Equal(hash2, GitHubUpdateChecker.ParseChecksumForAsset(content, "StoreCrate-0.2.1-win-x64-framework-dependent.zip"));
         Assert.Null(GitHubUpdateChecker.ParseChecksumForAsset(content, "missing.zip"));
+
+        var badHash = new string('z', 64) + "  StoreCrate-0.2.1-win-x64.zip";
+        Assert.Null(GitHubUpdateChecker.ParseChecksumForAsset(badHash, "StoreCrate-0.2.1-win-x64.zip"));
+    }
+
+    [Fact]
+    public void Fe3ResponseParser_ProhibitsDtdAndXxe()
+    {
+        const string xxeXml = """
+            <?xml version="1.0"?>
+            <!DOCTYPE foo [
+              <!ENTITY xxe SYSTEM "file:///C:/Windows/win.ini">
+            ]>
+            <UpdateInfo>&xxe;</UpdateInfo>
+            """;
+
+        Assert.Throws<System.Xml.XmlException>(() => Fe3ResponseParser.Parse(xxeXml));
     }
 }

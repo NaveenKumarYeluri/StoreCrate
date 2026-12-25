@@ -10,6 +10,7 @@ namespace StoreCrate.App.Services;
 public sealed class ImageCache
 {
     private const int MaxConcurrentDownloads = 6;
+    private const long MaxImageBytes = 10L * 1024 * 1024;
 
     private readonly HttpClient _httpClient;
     private readonly ConcurrentDictionary<string, Task<Bitmap?>> _tasks = new(StringComparer.Ordinal);
@@ -54,10 +55,46 @@ public sealed class ImageCache
                 {
                     if (!File.Exists(path))
                     {
-                        var bytes = await _httpClient.GetByteArrayAsync(uri).ConfigureAwait(false);
+                        using var request = new HttpRequestMessage(HttpMethod.Get, uri);
+                        using var response = await _httpClient
+                            .SendAsync(request, HttpCompletionOption.ResponseHeadersRead)
+                            .ConfigureAwait(false);
+                        response.EnsureSuccessStatusCode();
+
+                        if (response.Content.Headers.ContentLength > MaxImageBytes)
+                        {
+                            _tasks.TryRemove(url, out _);
+                            return null;
+                        }
+
                         var temp = $"{path}.{Guid.NewGuid():N}.tmp";
-                        await File.WriteAllBytesAsync(temp, bytes).ConfigureAwait(false);
-                        File.Move(temp, path, overwrite: true);
+                        try
+                        {
+                            await using (var remote = await response.Content.ReadAsStreamAsync().ConfigureAwait(false))
+                            await using (var file = File.Create(temp))
+                            {
+                                var buffer = new byte[16384];
+                                long total = 0;
+                                int read;
+                                while ((read = await remote.ReadAsync(buffer).ConfigureAwait(false)) > 0)
+                                {
+                                    total += read;
+                                    if (total > MaxImageBytes)
+                                    {
+                                        throw new InvalidOperationException("Image exceeds maximum allowed size.");
+                                    }
+
+                                    await file.WriteAsync(buffer.AsMemory(0, read)).ConfigureAwait(false);
+                                }
+                            }
+
+                            File.Move(temp, path, overwrite: true);
+                        }
+                        catch
+                        {
+                            try { File.Delete(temp); } catch { /* Best effort. */ }
+                            throw;
+                        }
                     }
                 }
                 finally

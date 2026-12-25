@@ -135,10 +135,13 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
                 }
             }
 
+            var rawHtmlUrl = root.TryGetProperty("html_url", out var htmlUrl) ? htmlUrl.GetString() : null;
+            var releaseUrl = IsAllowedGitHubHttpsUrl(rawHtmlUrl) ? rawHtmlUrl : null;
+
             return new AppUpdateInfo(
                 version,
                 tag,
-                root.TryGetProperty("html_url", out var htmlUrl) ? htmlUrl.GetString() : null,
+                releaseUrl,
                 root.TryGetProperty("body", out var body) ? body.GetString() : null,
                 downloadUrl,
                 assetName,
@@ -190,6 +193,11 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
             }
 
             var hash = line[..64];
+            if (!IsValidHex(hash))
+            {
+                continue;
+            }
+
             var file = line[(separator + 1)..].Trim().TrimStart('*');
             if (string.Equals(file, assetName, StringComparison.OrdinalIgnoreCase))
             {
@@ -198,5 +206,18 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
         }
 
         return null;
+    }
+
+    private static bool IsValidHex(string value)
+    {
+        foreach (var ch in value)
+        {
+            if (!char.IsAsciiHexDigit(ch))
+            {
+                return false;
+            }
+        }
+
+        return value.Length > 0;
     }
 }

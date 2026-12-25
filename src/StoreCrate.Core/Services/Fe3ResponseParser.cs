@@ -15,8 +15,20 @@ public static class Fe3ResponseParser
             return Array.Empty<Fe3Entry>();
         }
 
+        var settings = new XmlReaderSettings
+        {
+            DtdProcessing = DtdProcessing.Prohibit,
+            XmlResolver = null,
+            MaxCharactersFromEntities = 1024,
+            MaxCharactersInDocument = 32 * 1024 * 1024,
+        };
+
         var document = new XmlDocument { XmlResolver = null };
-        document.LoadXml(xml);
+        using (var stringReader = new StringReader(xml))
+        using (var reader = XmlReader.Create(stringReader, settings))
+        {
+            document.Load(reader);
+        }
 
         var entries = new List<Fe3Entry>();
         var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);

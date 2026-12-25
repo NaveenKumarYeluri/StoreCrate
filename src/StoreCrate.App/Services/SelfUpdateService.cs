@@ -22,6 +22,7 @@ public sealed class SelfUpdateService
     /// <summary>The directory the update is staged in.</summary>
     public string StagingDirectory { get; private set; } = string.Empty;
 
+    private const long MaxDownloadBytes = 256L * 1024 * 1024;
     private const long MaxExtractedBytes = 512L * 1024 * 1024;
     private const int MaxArchiveEntries = 2000;
     private const int MaxCopyRetries = 30;
@@ -59,97 +60,144 @@ public sealed class SelfUpdateService
         Directory.CreateDirectory(root);
         StagingDirectory = root;
 
-        var zipPath = Path.Combine(root, "update.zip");
-        await using (var stream = await _httpClient
-            .GetStreamAsync(update.DownloadUrl, cancellationToken)
-            .ConfigureAwait(false))
+        try
         {
-            await using var file = File.Create(zipPath);
-            await stream.CopyToAsync(file, cancellationToken).ConfigureAwait(false);
-        }
-
-        // Verify SHA-256 against the release's published SHA256SUMS.txt before extracting.
-        var checksums = await _httpClient
-            .GetStringAsync(update.ChecksumUrl, cancellationToken)
-            .ConfigureAwait(false);
-        var expectedHex = GitHubUpdateChecker.ParseChecksumForAsset(checksums, update.AssetName);
-        if (string.IsNullOrEmpty(expectedHex))
-        {
-            throw new InvalidOperationException($"Checksum for '{update.AssetName}' was not found in SHA256SUMS.txt.");
-        }
-
-        byte[] actualHash;
-        await using (var zipStream = File.OpenRead(zipPath))
-        {
-            actualHash = await SHA256.HashDataAsync(zipStream, cancellationToken).ConfigureAwait(false);
-        }
-
-        var expectedHash = Convert.FromHexString(expectedHex);
-        if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
-        {
-            throw new InvalidOperationException("Downloaded update failed SHA-256 integrity verification.");
-        }
-
-        AppLog.Info($"[SelfUpdate] Verified {update.AssetName} SHA-256: {Convert.ToHexString(actualHash)}");
-
-        var extracted = Path.Combine(root, "new");
-
-        // Manual extraction with Zip Slip and Zip bomb protection.
-        using (var archive = ZipFile.OpenRead(zipPath))
-        {
-            if (archive.Entries.Count > MaxArchiveEntries)
+            var zipPath = Path.Combine(root, "update.zip");
+            using (var response = await _httpClient
+                .GetAsync(update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false))
             {
-                throw new InvalidOperationException("Update archive contains too many entries.");
+                response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength > MaxDownloadBytes)
+                {
+                    throw new InvalidOperationException("Update package exceeds the maximum allowed download size.");
+                }
+
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                await using var file = File.Create(zipPath);
+                var buffer = new byte[81920];
+                long downloaded = 0;
+                int read;
+                while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    downloaded += read;
+                    if (downloaded > MaxDownloadBytes)
+                    {
+                        throw new InvalidOperationException("Update package exceeds the maximum allowed download size.");
+                    }
+
+                    await file.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                }
             }
 
-            long totalExtracted = 0;
-            var extractedFull = Path.GetFullPath(extracted) + Path.DirectorySeparatorChar;
-            foreach (ZipArchiveEntry entry in archive.Entries)
+            // Verify SHA-256 against the release's published SHA256SUMS.txt before extracting.
+            var checksums = await _httpClient
+                .GetStringAsync(update.ChecksumUrl, cancellationToken)
+                .ConfigureAwait(false);
+            var expectedHex = GitHubUpdateChecker.ParseChecksumForAsset(checksums, update.AssetName);
+            if (string.IsNullOrEmpty(expectedHex))
             {
-                if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
-                {
-                    continue;
-                }
-
-                var normalizedName = entry.FullName.Replace('\\', '/');
-                if (Path.IsPathRooted(entry.FullName) || normalizedName.StartsWith('/'))
-                {
-                    throw new InvalidOperationException($"Zip entry '{entry.FullName}' uses a rooted path.");
-                }
-
-                var dest = Path.GetFullPath(Path.Combine(extracted, entry.FullName));
-                if (!dest.StartsWith(extractedFull, StringComparison.OrdinalIgnoreCase))
-                {
-                    throw new InvalidOperationException($"Zip entry '{entry.FullName}' would extract outside the target directory.");
-                }
-
-                totalExtracted += entry.Length;
-                if (totalExtracted > MaxExtractedBytes)
-                {
-                    throw new InvalidOperationException("Update archive exceeds the maximum allowed extracted size.");
-                }
-
-                Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
-                entry.ExtractToFile(dest, overwrite: true);
+                throw new InvalidOperationException($"Checksum for '{update.AssetName}' was not found in SHA256SUMS.txt.");
             }
-        }
 
-        // Some archives wrap everything in a single top-level folder.
-        if (!Directory.EnumerateFiles(extracted, "*.exe", SearchOption.AllDirectories).Any())
-        {
-            var children = Directory.EnumerateDirectories(extracted).ToList();
-            if (children.Count == 1)
+            byte[] actualHash;
+            await using (var zipStream = File.OpenRead(zipPath))
             {
-                extracted = children[0];
+                actualHash = await SHA256.HashDataAsync(zipStream, cancellationToken).ConfigureAwait(false);
             }
-        }
 
-        if (!File.Exists(Path.Combine(extracted, ExeName)))
+            var expectedHash = Convert.FromHexString(expectedHex);
+            if (!CryptographicOperations.FixedTimeEquals(actualHash, expectedHash))
+            {
+                throw new InvalidOperationException("Downloaded update failed SHA-256 integrity verification.");
+            }
+
+            AppLog.Info($"[SelfUpdate] Verified {update.AssetName} SHA-256: {Convert.ToHexString(actualHash)}");
+
+            var extracted = Path.Combine(root, "new");
+
+            // Manual extraction with Zip Slip and real-byte-count Zip bomb protection.
+            using (var archive = ZipFile.OpenRead(zipPath))
+            {
+                if (archive.Entries.Count > MaxArchiveEntries)
+                {
+                    throw new InvalidOperationException("Update archive contains too many entries.");
+                }
+
+                long totalExtracted = 0;
+                var buffer = new byte[81920];
+                var extractedFull = Path.GetFullPath(extracted) + Path.DirectorySeparatorChar;
+                foreach (ZipArchiveEntry entry in archive.Entries)
+                {
+                    if (entry.FullName.EndsWith('/') || entry.FullName.EndsWith('\\'))
+                    {
+                        continue;
+                    }
+
+                    var normalizedName = entry.FullName.Replace('\\', '/');
+                    if (Path.IsPathRooted(entry.FullName) || normalizedName.StartsWith('/'))
+                    {
+                        throw new InvalidOperationException($"Zip entry '{entry.FullName}' uses a rooted path.");
+                    }
+
+                    var dest = Path.GetFullPath(Path.Combine(extracted, entry.FullName));
+                    if (!dest.StartsWith(extractedFull, StringComparison.OrdinalIgnoreCase))
+                    {
+                        throw new InvalidOperationException($"Zip entry '{entry.FullName}' would extract outside the target directory.");
+                    }
+
+                    Directory.CreateDirectory(Path.GetDirectoryName(dest)!);
+                    await using var entryStream = entry.Open();
+                    await using var destStream = File.Create(dest);
+                    int read;
+                    while ((read = await entryStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                    {
+                        totalExtracted += read;
+                        if (totalExtracted > MaxExtractedBytes)
+                        {
+                            throw new InvalidOperationException("Update archive exceeds the maximum allowed extracted size.");
+                        }
+
+                        await destStream.WriteAsync(buffer.AsMemory(0, read), cancellationToken).ConfigureAwait(false);
+                    }
+                }
+            }
+
+            // Some archives wrap everything in a single top-level folder.
+            if (!Directory.EnumerateFiles(extracted, "*.exe", SearchOption.AllDirectories).Any())
+            {
+                var children = Directory.EnumerateDirectories(extracted).ToList();
+                if (children.Count == 1)
+                {
+                    extracted = children[0];
+                }
+            }
+
+            if (!File.Exists(Path.Combine(extracted, ExeName)))
+            {
+                throw new InvalidOperationException("The downloaded update does not contain the StoreCrate executable.");
+            }
+
+            ExtractedDirectory = extracted;
+        }
+        catch
         {
-            throw new InvalidOperationException("The downloaded update does not contain the StoreCrate executable.");
-        }
+            // Never leave an unverified, tampered, or partial update staged on disk.
+            try
+            {
+                if (Directory.Exists(root))
+                {
+                    Directory.Delete(root, recursive: true);
+                }
+            }
+            catch
+            {
+                // Best effort cleanup.
+            }
 
-        ExtractedDirectory = extracted;
+            ExtractedDirectory = string.Empty;
+            throw;
+        }
     }
 
     public string ExtractedDirectory { get; private set; } = string.Empty;
