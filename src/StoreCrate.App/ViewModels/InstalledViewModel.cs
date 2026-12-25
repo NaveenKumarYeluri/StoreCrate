@@ -45,6 +45,24 @@ public sealed partial class InstalledViewModel : ViewModelBase
         _downloads = downloads;
         _appUpdates = appUpdates;
         _includeNonStore = settings.Current.ShowNonStoreApps;
+        _downloads.InstallCompleted += OnInstallCompleted;
+    }
+
+    private void OnInstallCompleted(object? sender, StoreProduct product)
+    {
+        if (string.IsNullOrWhiteSpace(product.PackageFamilyName))
+        {
+            return;
+        }
+
+        _availableUpdates.Remove(product.PackageFamilyName);
+        foreach (var row in Apps)
+        {
+            if (string.Equals(row.PackageFamilyName, product.PackageFamilyName, StringComparison.OrdinalIgnoreCase))
+            {
+                ApplyUpdateState(row);
+            }
+        }
     }
 
     public ObservableCollection<InstalledAppRow> Apps { get; } = new();

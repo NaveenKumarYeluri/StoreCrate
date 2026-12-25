@@ -106,11 +106,26 @@ public sealed class AppUpdateService : IAppUpdateService
             return null;
         }
 
-        var versions = product.Packages
-            .Select(p => Version.TryParse(p.Version, out var v) ? v : null)
-            .Where(v => v is not null)
-            .Select(v => v!)
-            .ToList();
+        var hostArch = System.Runtime.InteropServices.RuntimeInformation.OSArchitecture;
+        var versions = new List<Version>();
+        foreach (var package in product.Packages)
+        {
+            if (!PackageResolver.IsPlatformCompatible(package))
+            {
+                continue;
+            }
+
+            if (package.Architectures.Count > 0 &&
+                !package.Architectures.Any(arch => PackageResolver.ArchitectureScore(arch, hostArch) >= 0))
+            {
+                continue;
+            }
+
+            if (Version.TryParse(package.Version, out var parsed))
+            {
+                versions.Add(NormalizeBundleVersion(parsed, installedVersion, package));
+            }
+        }
 
         var latest = versions.Count == 0 ? installedVersion : versions.Max() ?? installedVersion;
         if (latest <= installedVersion)
@@ -119,5 +134,28 @@ public sealed class AppUpdateService : IAppUpdateService
         }
 
         return new AppUpdate(app, product, latest);
+    }
+
+    /// <summary>
+    /// Microsoft Store MSIX bundles sometimes add a +2000 / +3000 major-version offset
+    /// (for example Windows Terminal ships as bundle 3001.25.3551.0 for installed app 1.25.3551.0).
+    /// Normalize that offset when comparing against a non-offset installed package version.
+    /// </summary>
+    internal static Version NormalizeBundleVersion(Version catalogVersion, Version installedVersion, CatalogPackage package)
+    {
+        var isBundle =
+            (package.PackageFormat?.Contains("bundle", StringComparison.OrdinalIgnoreCase) ?? false) ||
+            (package.PackageFullName?.Contains("_~_", StringComparison.Ordinal) ?? false);
+
+        if (isBundle && catalogVersion.Major >= 2000 && installedVersion.Major < 1000)
+        {
+            return new Version(
+                catalogVersion.Major % 1000,
+                catalogVersion.Minor,
+                catalogVersion.Build,
+                catalogVersion.Revision);
+        }
+
+        return catalogVersion;
     }
 }

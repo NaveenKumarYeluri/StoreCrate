@@ -93,6 +93,104 @@ public class AppUpdateServiceTests
         Assert.Empty(updates);
     }
 
+    [Fact]
+    public async Task CheckForUpdatesAsync_IgnoresNonDesktopHigherVersions()
+    {
+        // Regression test for Bluetooth Audio Receiver (9N9WCLWDQS5J):
+        // Xbox package 1.1.5.70 must not trigger an update over installed desktop 1.1.5.0.
+        const string family = "55746MarkSmirnov.BluetoothAudioReveicer_xwrbx6997tsfc";
+        var catalog = new FakeCatalog
+        {
+            Lookups = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                [family] = "9N9WCLWDQS5J",
+            },
+            Products = new Dictionary<string, StoreProduct>
+            {
+                ["9N9WCLWDQS5J"] = new StoreProduct
+                {
+                    ProductId = "9N9WCLWDQS5J",
+                    Title = "Bluetooth Audio Receiver",
+                    PackageFamilyName = family,
+                    Packages =
+                    [
+                        new CatalogPackage
+                        {
+                            PackageFamilyName = family,
+                            PackageFullName = "55746MarkSmirnov.BluetoothAudioReveicer_1.1.5.70_neutral_~_xwrbx6997tsfc",
+                            Version = "1.1.5.70",
+                            Platforms = ["Windows.Xbox"],
+                        },
+                        new CatalogPackage
+                        {
+                            PackageFamilyName = family,
+                            PackageFullName = "55746MarkSmirnov.BluetoothAudioReveicer_1.1.5.0_neutral_~_xwrbx6997tsfc",
+                            Version = "1.1.5.0",
+                            Platforms = ["Windows.Universal"],
+                        },
+                    ],
+                },
+            },
+        };
+        var service = new AppUpdateService(catalog);
+
+        var updates = await service.CheckForUpdatesAsync(new[]
+        {
+            MakeInstalled("Bluetooth Audio Receiver", family, "1.1.5.0", storeSigned: true),
+        });
+
+        Assert.Empty(updates);
+    }
+
+    [Fact]
+    public async Task CheckForUpdatesAsync_NormalizesMsixBundleVersionOffset()
+    {
+        // Regression test for Windows Terminal (9N0DX20HK701):
+        // Store bundle 3001.25.3551.0 corresponds to installed package 1.25.3551.0.
+        const string family = "Microsoft.WindowsTerminal_8wekyb3d8bbwe";
+        var catalog = new FakeCatalog
+        {
+            Lookups = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase)
+            {
+                [family] = "9N0DX20HK701",
+            },
+            Products = new Dictionary<string, StoreProduct>
+            {
+                ["9N0DX20HK701"] = new StoreProduct
+                {
+                    ProductId = "9N0DX20HK701",
+                    Title = "Windows Terminal",
+                    PackageFamilyName = family,
+                    Packages =
+                    [
+                        new CatalogPackage
+                        {
+                            PackageFamilyName = family,
+                            PackageFullName = "Microsoft.WindowsTerminal_3001.25.3551.0_neutral_~_8wekyb3d8bbwe",
+                            PackageFormat = "MsixBundle",
+                            Version = "3001.25.3551.0",
+                            Platforms = ["Windows.Desktop"],
+                        },
+                    ],
+                },
+            },
+        };
+        var service = new AppUpdateService(catalog);
+
+        var sameUpdates = await service.CheckForUpdatesAsync(new[]
+        {
+            MakeInstalled("Windows Terminal", family, "1.25.3551.0", storeSigned: true),
+        });
+        Assert.Empty(sameUpdates);
+
+        var newerUpdates = await service.CheckForUpdatesAsync(new[]
+        {
+            MakeInstalled("Windows Terminal", family, "1.25.3131.0", storeSigned: true),
+        });
+        var update = Assert.Single(newerUpdates);
+        Assert.Equal(new Version(1, 25, 3551, 0), update.LatestVersion);
+    }
+
     private static InstalledApp MakeInstalled(string name, string familyName, string? version, bool storeSigned) =>
         new()
         {
