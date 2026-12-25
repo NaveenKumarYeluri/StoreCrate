@@ -25,9 +25,9 @@ public sealed class AsyncImage : Image
     private async void OnSourceUrlChanged(AvaloniaPropertyChangedEventArgs args)
     {
         var url = args.NewValue as string;
+        Source = null;
         if (string.IsNullOrWhiteSpace(url))
         {
-            Source = null;
             return;
         }
 

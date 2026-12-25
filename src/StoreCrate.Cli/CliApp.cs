@@ -122,7 +122,7 @@ internal static class CliApp
 
         var settings = services.GetRequiredService<ISettingsService>();
         var downloadService = services.GetRequiredService<IDownloadService>();
-        var directory = Path.Combine(settings.DownloadDirectory, product!.ProductId);
+        var directory = ResolveStagingDirectory(settings.DownloadDirectory, product!.ProductId);
         Directory.CreateDirectory(directory);
 
         foreach (var package in plan.AllPackages)
@@ -150,7 +150,7 @@ internal static class CliApp
         var downloadService = services.GetRequiredService<IDownloadService>();
         var installer = services.GetRequiredService<IAppInstaller>();
 
-        var directory = Path.Combine(settings.DownloadDirectory, product!.ProductId);
+        var directory = ResolveStagingDirectory(settings.DownloadDirectory, product!.ProductId);
         Directory.CreateDirectory(directory);
 
         var downloaded = new List<DownloadedPackage>();
@@ -258,6 +258,23 @@ internal static class CliApp
         var resolver = services.GetRequiredService<IPackageResolver>();
         var packages = await fe3.GetPackagesAsync(product.WuCategoryId);
         return (product, resolver.Resolve(product, packages));
+    }
+
+    private static string ResolveStagingDirectory(string downloadRoot, string productId)
+    {
+        var root = Path.GetFullPath(downloadRoot);
+        var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar)
+            ? root
+            : root + Path.DirectorySeparatorChar;
+        var safeSegment = DownloadService.SanitizeFileName(productId);
+        var candidate = Path.GetFullPath(Path.Combine(root, safeSegment));
+
+        if (!candidate.StartsWith(rootWithSeparator, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new StoreApiException($"Invalid download directory for product '{productId}'.");
+        }
+
+        return candidate;
     }
 
     private static async Task<StoreProduct?> RequireProductAsync(IServiceProvider services, string[] args)

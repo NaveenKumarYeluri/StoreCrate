@@ -89,8 +89,14 @@ public sealed class PackageInstaller : IAppInstaller
         }
         catch (Exception ex)
         {
+            if (ex.HResult == unchecked((int)0x80073D02))
+            {
+                _logger?.LogWarning("Install deferred for {Title}: app is currently running (0x80073D02).", plan.Product.Title);
+                return MapError(ex, ex.Message);
+            }
+
             _logger?.LogError(ex, "Install failed for {Title}.", plan.Product.Title);
-            return MapException(ex);
+            return MapError(ex, ex.Message);
         }
     }
 
@@ -220,9 +226,6 @@ public sealed class PackageInstaller : IAppInstaller
     }
 
     private static string Escape(string value) => value.Replace("'", "''", StringComparison.Ordinal);
-
-    private static InstallResult MapException(Exception exception) =>
-        InstallResult.Failed($"Installation failed: {exception.Message}");
 
     private static InstallResult MapError(Exception error, string? text)
     {
