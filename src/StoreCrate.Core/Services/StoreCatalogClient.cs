@@ -7,6 +7,7 @@ namespace StoreCrate.Core.Services;
 
 public sealed class StoreCatalogClient : IStoreCatalogClient
 {
+    private const long MaxResponseBytes = 16L * 1024 * 1024;
     private static readonly ProductInfoHeaderValue UserAgentHeader =
         new("StoreCrate", AppInfo.VersionString);
     private static readonly MediaTypeWithQualityHeaderValue JsonAcceptHeader =
@@ -104,8 +105,29 @@ public sealed class StoreCatalogClient : IStoreCatalogClient
                 }
 
                 response.EnsureSuccessStatusCode();
+                if (response.Content.Headers.ContentLength > MaxResponseBytes)
+                {
+                    throw new StoreApiException($"Store catalog response from {uri} exceeded the maximum allowed size.");
+                }
+
                 _logger?.LogInformation("Store {Uri} -> {Status} in {Elapsed} ms.", uri, (int)response.StatusCode, stopwatch.ElapsedMilliseconds);
-                return await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+                await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                using var memory = new MemoryStream();
+                var buffer = new byte[16384];
+                long total = 0;
+                int read;
+                while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    total += read;
+                    if (total > MaxResponseBytes)
+                    {
+                        throw new StoreApiException($"Store catalog response from {uri} exceeded the maximum allowed size.");
+                    }
+
+                    memory.Write(buffer, 0, read);
+                }
+
+                return System.Text.Encoding.UTF8.GetString(memory.GetBuffer(), 0, (int)memory.Length);
             }
             catch (HttpRequestException ex) when (attempt < maxAttempts)
             {

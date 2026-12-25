@@ -23,9 +23,11 @@ public sealed class SelfUpdateService
     public string StagingDirectory { get; private set; } = string.Empty;
 
     private const long MaxDownloadBytes = 256L * 1024 * 1024;
+    private const long MaxChecksumBytes = 1024L * 1024;
     private const long MaxExtractedBytes = 512L * 1024 * 1024;
     private const int MaxArchiveEntries = 2000;
     private const int MaxCopyRetries = 30;
+    private const int MaxRedirects = 5;
 
     /// <summary>Downloads and extracts the release zip so it is ready to apply.</summary>
     public async Task DownloadAndStageAsync(AppUpdateInfo update, CancellationToken cancellationToken = default)
@@ -63,11 +65,8 @@ public sealed class SelfUpdateService
         try
         {
             var zipPath = Path.Combine(root, "update.zip");
-            using (var response = await _httpClient
-                .GetAsync(update.DownloadUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
-                .ConfigureAwait(false))
+            using (var response = await GetAllowedResponseAsync(update.DownloadUrl, cancellationToken).ConfigureAwait(false))
             {
-                response.EnsureSuccessStatusCode();
                 if (response.Content.Headers.ContentLength > MaxDownloadBytes)
                 {
                     throw new InvalidOperationException("Update package exceeds the maximum allowed download size.");
@@ -91,9 +90,32 @@ public sealed class SelfUpdateService
             }
 
             // Verify SHA-256 against the release's published SHA256SUMS.txt before extracting.
-            var checksums = await _httpClient
-                .GetStringAsync(update.ChecksumUrl, cancellationToken)
-                .ConfigureAwait(false);
+            string checksums;
+            using (var checksumResponse = await GetAllowedResponseAsync(update.ChecksumUrl, cancellationToken).ConfigureAwait(false))
+            {
+                if (checksumResponse.Content.Headers.ContentLength > MaxChecksumBytes)
+                {
+                    throw new InvalidOperationException("Update checksum file exceeds the maximum allowed size.");
+                }
+
+                await using var checksumStream = await checksumResponse.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
+                using var memory = new MemoryStream();
+                var buffer = new byte[4096];
+                long total = 0;
+                int read;
+                while ((read = await checksumStream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+                {
+                    total += read;
+                    if (total > MaxChecksumBytes)
+                    {
+                        throw new InvalidOperationException("Update checksum file exceeds the maximum allowed size.");
+                    }
+
+                    memory.Write(buffer, 0, read);
+                }
+
+                checksums = System.Text.Encoding.UTF8.GetString(memory.GetBuffer(), 0, (int)memory.Length);
+            }
             var expectedHex = GitHubUpdateChecker.ParseChecksumForAsset(checksums, update.AssetName);
             if (string.IsNullOrEmpty(expectedHex))
             {
@@ -164,10 +186,10 @@ public sealed class SelfUpdateService
             }
 
             // Some archives wrap everything in a single top-level folder.
-            if (!Directory.EnumerateFiles(extracted, "*.exe", SearchOption.AllDirectories).Any())
+            if (!File.Exists(Path.Combine(extracted, ExeName)))
             {
                 var children = Directory.EnumerateDirectories(extracted).ToList();
-                if (children.Count == 1)
+                if (children.Count == 1 && File.Exists(Path.Combine(children[0], ExeName)))
                 {
                     extracted = children[0];
                 }
@@ -218,6 +240,7 @@ public sealed class SelfUpdateService
         var safeSource = ValidateBatchPath(source.TrimEnd('\\'));
         var safeStaging = ValidateBatchPath(StagingDirectory.TrimEnd('\\'));
         var safeExe = ValidateBatchPath(exeName);
+        var safeScript = ValidateBatchPath(script);
 
         var lines = new[]
         {
@@ -241,18 +264,58 @@ public sealed class SelfUpdateService
             "rd /S /Q \"%STAGING%\"",
         };
 
-        File.WriteAllText(script, string.Join(Environment.NewLine, lines));
+        File.WriteAllText(safeScript, string.Join(Environment.NewLine, lines));
 
-        using var process = new Process
+        var cmdPath = Path.Combine(Environment.SystemDirectory, "cmd.exe");
+        var startInfo = new ProcessStartInfo(File.Exists(cmdPath) ? cmdPath : "cmd.exe")
         {
-            StartInfo = new ProcessStartInfo("cmd.exe", $"/c \"{script}\"")
-            {
-                CreateNoWindow = true,
-                UseShellExecute = false,
-                WindowStyle = ProcessWindowStyle.Hidden,
-            },
+            CreateNoWindow = true,
+            UseShellExecute = false,
+            WindowStyle = ProcessWindowStyle.Hidden,
         };
+        startInfo.ArgumentList.Add("/c");
+        startInfo.ArgumentList.Add(safeScript);
+
+        using var process = new Process { StartInfo = startInfo };
         process.Start();
+    }
+
+    private async Task<HttpResponseMessage> GetAllowedResponseAsync(string initialUrl, CancellationToken cancellationToken)
+    {
+        var currentUrl = initialUrl;
+        for (var hop = 0; hop <= MaxRedirects; hop++)
+        {
+            if (!GitHubUpdateChecker.IsAllowedGitHubHttpsUrl(currentUrl))
+            {
+                throw new InvalidOperationException("Update redirect target is not an allowed HTTPS GitHub URL.");
+            }
+
+            var response = await _httpClient
+                .GetAsync(currentUrl, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .ConfigureAwait(false);
+
+            var status = (int)response.StatusCode;
+            if (status is 301 or 302 or 303 or 307 or 308 && response.Headers.Location is { } location)
+            {
+                var nextUri = location.IsAbsoluteUri
+                    ? location
+                    : new Uri(new Uri(currentUrl), location);
+                response.Dispose();
+                currentUrl = nextUri.AbsoluteUri;
+                continue;
+            }
+
+            if (!response.IsSuccessStatusCode)
+            {
+                var statusCode = response.StatusCode;
+                response.Dispose();
+                throw new HttpRequestException($"Update server returned {(int)statusCode} ({statusCode}).");
+            }
+
+            return response;
+        }
+
+        throw new InvalidOperationException("Too many redirects while downloading the update.");
     }
 
     /// <summary>

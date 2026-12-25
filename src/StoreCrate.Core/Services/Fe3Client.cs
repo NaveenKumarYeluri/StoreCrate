@@ -113,7 +113,8 @@ public sealed class Fe3Client : IFe3Client
             }
 
             var url = urls.FirstOrDefault();
-            if (url is null)
+            if (url is null || !url.IsAbsoluteUri ||
+                (url.Scheme != Uri.UriSchemeHttp && url.Scheme != Uri.UriSchemeHttps))
             {
                 return;
             }

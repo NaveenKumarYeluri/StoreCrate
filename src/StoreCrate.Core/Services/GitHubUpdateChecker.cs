@@ -7,6 +7,7 @@ namespace StoreCrate.Core.Services;
 
 public sealed class GitHubUpdateChecker : IUpdateChecker
 {
+    private const long MaxResponseBytes = 4L * 1024 * 1024;
     private static readonly ProductInfoHeaderValue UserAgentHeader =
         new("StoreCrate", AppInfo.VersionString);
     private static readonly MediaTypeWithQualityHeaderValue GitHubAcceptHeader =
@@ -38,9 +39,29 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
             }
 
             response.EnsureSuccessStatusCode();
+            if (response.Content.Headers.ContentLength > MaxResponseBytes)
+            {
+                return null;
+            }
 
             await using var stream = await response.Content.ReadAsStreamAsync(cancellationToken).ConfigureAwait(false);
-            using var document = await JsonDocument.ParseAsync(stream, cancellationToken: cancellationToken)
+            using var memory = new MemoryStream();
+            var buffer = new byte[8192];
+            long total = 0;
+            int read;
+            while ((read = await stream.ReadAsync(buffer, cancellationToken).ConfigureAwait(false)) > 0)
+            {
+                total += read;
+                if (total > MaxResponseBytes)
+                {
+                    return null;
+                }
+
+                memory.Write(buffer, 0, read);
+            }
+
+            memory.Position = 0;
+            using var document = await JsonDocument.ParseAsync(memory, cancellationToken: cancellationToken)
                 .ConfigureAwait(false);
 
             var root = document.RootElement;
@@ -161,7 +182,9 @@ public sealed class GitHubUpdateChecker : IUpdateChecker
             return false;
         }
 
-        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase) ||
+            !string.IsNullOrEmpty(uri.UserInfo) ||
+            !uri.IsDefaultPort)
         {
             return false;
         }

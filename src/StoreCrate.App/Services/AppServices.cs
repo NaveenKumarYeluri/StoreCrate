@@ -71,6 +71,11 @@ public static class AppServices
         services.AddHttpClient<SelfUpdateService>(client =>
         {
             client.Timeout = TimeSpan.FromMinutes(10);
+        }).ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler
+        {
+            // SelfUpdateService manually follows redirects and validates every hop against
+            // the HTTPS GitHub host allowlist so no redirect can downgrade to HTTP or escape GitHub.
+            AllowAutoRedirect = false,
         });
 
         services.AddSingleton<NavigationService>();

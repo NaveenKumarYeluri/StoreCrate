@@ -45,10 +45,17 @@ public sealed class DialogService
         {
             if (Directory.Exists(path))
             {
-                System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path)
+                var fullPath = Path.GetFullPath(path);
+                var explorerPath = Path.Combine(
+                    Environment.GetFolderPath(Environment.SpecialFolder.Windows),
+                    "explorer.exe");
+                var startInfo = new System.Diagnostics.ProcessStartInfo(
+                    File.Exists(explorerPath) ? explorerPath : "explorer.exe")
                 {
-                    UseShellExecute = true,
-                });
+                    UseShellExecute = false,
+                };
+                startInfo.ArgumentList.Add(fullPath);
+                System.Diagnostics.Process.Start(startInfo);
             }
         }
         catch

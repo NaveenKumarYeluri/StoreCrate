@@ -83,8 +83,12 @@ public static class AppLog
             return;
         }
 
+        // Prevent log forging via CR/LF in untrusted titles, URLs, or service error messages.
+        var safeMessage = message.Replace("\r", " ", StringComparison.Ordinal)
+                                 .Replace("\n", " ", StringComparison.Ordinal);
+
         var builder = new StringBuilder(
-            $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {message}");
+            $"{DateTime.Now:yyyy-MM-dd HH:mm:ss.fff} [{level}] {safeMessage}");
         if (exception is not null)
         {
             builder

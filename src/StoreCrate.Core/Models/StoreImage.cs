@@ -9,7 +9,7 @@ public sealed record StoreImage(string Purpose, string Url, int Width, int Heigh
 
     public bool IsTile => Purpose.Contains("Tile", StringComparison.OrdinalIgnoreCase);
 
-    /// <summary>Normalises protocol-relative image URLs returned by the Store.</summary>
+    /// <summary>Normalises protocol-relative image URLs returned by the Store and restricts to http/https.</summary>
     public static string NormalizeUrl(string? url)
     {
         if (string.IsNullOrWhiteSpace(url))
@@ -18,6 +18,18 @@ public sealed record StoreImage(string Purpose, string Url, int Width, int Heigh
         }
 
         url = url.Trim();
-        return url.StartsWith("//", StringComparison.Ordinal) ? "https:" + url : url;
+        if (url.StartsWith("//", StringComparison.Ordinal))
+        {
+            url = "https:" + url;
+        }
+
+        if (!Uri.TryCreate(url, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp) ||
+            !string.IsNullOrEmpty(uri.UserInfo))
+        {
+            return string.Empty;
+        }
+
+        return uri.AbsoluteUri;
     }
 }

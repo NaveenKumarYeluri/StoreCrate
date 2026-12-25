@@ -264,26 +264,38 @@ public sealed class DownloadService : IDownloadService
     private static string GuessExtension(Fe3Package package) =>
         package.Moniker.Contains("bundle", StringComparison.OrdinalIgnoreCase) ? ".msixbundle" : ".appx";
 
+    private const int MaxFileNameLength = 180;
+
     public static string SanitizeFileName(string name)
     {
         var baseName = Path.GetFileName(name.Replace('\\', '/'));
-        string cleaned;
-        if (baseName.AsSpan().ContainsAny(InvalidFileNameChars))
+        var cleaned = string.Create(baseName.Length, baseName, static (span, src) =>
         {
-            cleaned = string.Create(baseName.Length, baseName, static (span, src) =>
+            for (var i = 0; i < src.Length; i++)
             {
-                for (var i = 0; i < src.Length; i++)
-                {
-                    span[i] = InvalidFileNameChars.Contains(src[i]) ? '_' : src[i];
-                }
-            });
-        }
-        else
-        {
-            cleaned = baseName;
-        }
+                var c = src[i];
+                var isUnsafe = InvalidFileNameChars.Contains(c)
+                    || char.IsControl(c)
+                    || c is '\u200E' or '\u200F'
+                    || (c >= '\u202A' && c <= '\u202E')
+                    || (c >= '\u2066' && c <= '\u2069');
+                span[i] = isUnsafe ? '_' : c;
+            }
+        });
 
         cleaned = cleaned.Trim().TrimEnd('.');
+        if (cleaned.Length > MaxFileNameLength)
+        {
+            var ext = Path.GetExtension(cleaned);
+            if (ext.Length >= MaxFileNameLength)
+            {
+                cleaned = cleaned[..MaxFileNameLength];
+            }
+            else
+            {
+                cleaned = cleaned[..(MaxFileNameLength - ext.Length)].TrimEnd('.') + ext;
+            }
+        }
 
         if (string.IsNullOrEmpty(cleaned) || cleaned is "." or "..")
         {

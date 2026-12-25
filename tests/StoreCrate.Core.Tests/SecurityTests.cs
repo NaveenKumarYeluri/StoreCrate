@@ -53,6 +53,8 @@ public class SecurityTests
     [InlineData("https://objects.githubusercontent.com/some/path", true)]
     [InlineData("http://github.com/NaveenKumarYeluri/StoreCrate/releases/download/v0.2.1/app.zip", false)]
     [InlineData("https://evil.example.com/github.com/app.zip", false)]
+    [InlineData("https://user:pass@github.com/app.zip", false)]
+    [InlineData("https://github.com:8443/app.zip", false)]
     [InlineData("file:///C:/update.zip", false)]
     public void IsAllowedGitHubHttpsUrl_EnforcesHttpsAndAllowlist(string url, bool expected)
     {
@@ -89,5 +91,23 @@ public class SecurityTests
             """;
 
         Assert.Throws<System.Xml.XmlException>(() => Fe3ResponseParser.Parse(xxeXml));
+    }
+
+    [Theory]
+    [InlineData("//store-images.s-microsoft.com/logo.png", "https://store-images.s-microsoft.com/logo.png")]
+    [InlineData("https://store-images.s-microsoft.com/logo.png", "https://store-images.s-microsoft.com/logo.png")]
+    [InlineData("file:///C:/Windows/System32/cmd.exe", "")]
+    [InlineData("javascript:alert(1)", "")]
+    [InlineData("https://user:pass@example.com/a.png", "")]
+    public void StoreImageNormalizeUrl_AllowsOnlyHttpAndHttps(string input, string expected)
+    {
+        Assert.Equal(expected, StoreImage.NormalizeUrl(input));
+    }
+
+    [Fact]
+    public void SanitizeFileName_StripsBidiAndControlChars()
+    {
+        var result = DownloadService.SanitizeFileName("app\u202Egpj.exe");
+        Assert.DoesNotContain('\u202E', result);
     }
 }

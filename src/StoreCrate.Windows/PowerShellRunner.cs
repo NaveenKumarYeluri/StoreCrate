@@ -23,7 +23,8 @@ internal static class PowerShellRunner
     {
         var encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
 
-        var startInfo = new ProcessStartInfo("powershell.exe")
+        var psPath = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
+        var startInfo = new ProcessStartInfo(File.Exists(psPath) ? psPath : "powershell.exe")
         {
             UseShellExecute = false,
             CreateNoWindow = true,
@@ -34,8 +35,6 @@ internal static class PowerShellRunner
 
         startInfo.ArgumentList.Add("-NoProfile");
         startInfo.ArgumentList.Add("-NonInteractive");
-        startInfo.ArgumentList.Add("-ExecutionPolicy");
-        startInfo.ArgumentList.Add("Bypass");
         startInfo.ArgumentList.Add("-EncodedCommand");
         startInfo.ArgumentList.Add(encoded);
 
