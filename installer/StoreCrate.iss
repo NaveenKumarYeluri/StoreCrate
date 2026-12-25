@@ -71,13 +71,13 @@ Filename: "{app}\StoreCrate.exe"; Description: "{cm:LaunchProgram,StoreCrate}"; 
 
 #ifdef RequireDotNet11
 [Code]
-function IsDotNet11DesktopInstalled(): Boolean;
+function HasDotNet11Value(RootKey: Integer): Boolean;
 var
   Names: TArrayOfString;
   I: Integer;
 begin
   Result := False;
-  if RegGetValueNames(HKLM64, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App', Names) then
+  if RegGetValueNames(RootKey, 'SOFTWARE\dotnet\Setup\InstalledVersions\x64\sharedfx\Microsoft.WindowsDesktop.App', Names) then
   begin
     for I := 0 to GetArrayLength(Names) - 1 do
     begin
@@ -88,6 +88,36 @@ begin
       end;
     end;
   end;
+end;
+
+function HasDotNet11Folder(BaseDir: string): Boolean;
+var
+  FindRec: TFindRec;
+begin
+  Result := False;
+  if FindFirst(BaseDir + '\11.*', FindRec) then
+  begin
+    try
+      repeat
+        if (FindRec.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then
+        begin
+          Result := True;
+          Exit;
+        end;
+      until not FindNext(FindRec);
+    finally
+      FindClose(FindRec);
+    end;
+  end;
+end;
+
+function IsDotNet11DesktopInstalled(): Boolean;
+begin
+  // On 64-bit Windows, .NET writes x64 runtime keys under WOW6432Node (HKLM32).
+  // Also check HKLM64 and the shared runtime directory as fallbacks.
+  Result := HasDotNet11Value(HKLM32)
+    or HasDotNet11Value(HKLM64)
+    or HasDotNet11Folder(ExpandConstant('{commonpf64}\dotnet\shared\Microsoft.WindowsDesktop.App'));
 end;
 
 function InitializeSetup(): Boolean;
