@@ -45,12 +45,12 @@ src/
       Fe3ResponseParser.cs      Safe XML parser (XmlResolver = null)
       PackageResolver.cs        Selects main + framework packages (strict identity matching!)
       DownloadService.cs        Resumable CDN downloader (ArrayPool, TickCount64, path/scheme guards)
-      AppUpdateService.cs       Checks installed Store-signed apps against catalog (SemaphoreSlim(4))
+      AppUpdateService.cs       Checks installed Store-signed apps against catalog (SemaphoreSlim(4), platform/arch filter, MSIX bundle offset normalization)
       GitHubUpdateChecker.cs    Checks latest GitHub release + SHA256SUMS.txt asset (HTTPS allowlist)
       SettingsService.cs        JSON settings persistence (%LOCALAPPDATA%\StoreCrate\settings.json)
     Logging/AppLog.cs           Always-on daily file logger (flush-on-write, 7-day retention)
   StoreCrate.Windows/    Windows-only deployment & discovery
-    PackageInstaller.cs         PackageManager primary + Add-AppxPackage fallback (forceShutdown=false default!)
+    PackageInstaller.cs         PackageManager primary + Add-AppxPackage fallback (forceShutdown=false default; maps thrown COMExceptions via MapError)
     InstalledAppService.cs      Enumerate, FindInstalledAsync, LaunchAsync, UninstallAsync
     PowerShellRunner.cs         -EncodedCommand helper with timeout + tree kill
   StoreCrate.App/        Avalonia desktop UI (MVVM)
@@ -64,11 +64,11 @@ src/
     ViewModels/                 MainWindow, Discover, Search, Details, Installed, Downloads, Settings
     ViewModels/DownloadItem.cs  Owns per-row commands (Install, Dismiss, Open, Cancel, Retry)
     ViewModels/InstalledAppRow.cs Owns per-row commands (same pattern!)
-  StoreCrate.Cli/        Scriptable CLI (search, info, packages, download, install, installed, uninstall, update)
+  StoreCrate.Cli/        Scriptable CLI (search, info, packages, download, install, installed, uninstall, update; sanitized ResolveStagingDirectory)
 tests/
   StoreCrate.Core.Tests/ Pure unit tests (no live Microsoft endpoints)
 installer/
-  StoreCrate.iss         Inno Setup script (self-contained & framework-dependent installers)
+  StoreCrate.iss         Inno Setup script (self-contained & framework-dependent; checks HKLM32/WOW6432Node, HKLM64, and shared folder for .NET 11)
 .github/workflows/
   ci.yml                 Build + test on push/PR to main
   release.yml            Publishes 4 x64 artifacts + SHA256SUMS.txt on v* tags
@@ -80,7 +80,7 @@ docs/
 1. **Never auto-restart running apps**:
    - `MainWindowViewModel.AutoUpdateAppsAsync()` MUST call `_downloads.Enqueue(plan, autoInstall: false)`.
    - Background updates stop at `DownloadState.ReadyToInstall` until the user clicks **Install** / **Install all**.
-   - `IAppInstaller.InstallAsync(..., forceShutdown: false)` defaults to `false`. On `0x80073D02` (app running), `PackageInstaller` skips the PowerShell fallback and `DownloadManager` keeps staged packages so the user can close the app and click **Install** without re-downloading.
+   - `IAppInstaller.InstallAsync(..., forceShutdown: false)` defaults to `false`. On `0x80073D02` (app running — including thrown `COMException`, mapped via `MapError`), `PackageInstaller` skips the PowerShell fallback and `DownloadManager` keeps staged packages so the user can close the app and click **Install** without re-downloading.
 2. **Row-scoped commands in lists**:
    - Bind item buttons in `ItemsControl` directly to item commands (`DownloadItem`, `InstalledAppRow`), **not** `$parent[UserControl].DataContext.*AsyncCommand`, or `IsRunning` will disable/highlight every sibling row's button.
 3. **FE3 plain-HTTP URLs**:
@@ -96,8 +96,17 @@ docs/
    - `DialogService.OpenUrl` allows only `http`/`https`.
 8. **File log flushing**:
    - Keep `AppLog` flushing on every write so crash diagnostics remain reliable.
-9. **Testing**:
-   - Tests in `StoreCrate.Core.Tests` must never hit live network endpoints.
+9. **Update detection accuracy**:
+   - `AppUpdateService` must filter `product.Packages` by `PackageResolver.IsPlatformCompatible` and host architecture so non-desktop packages (e.g. `Windows.Xbox` 1.1.5.70 on Bluetooth Audio Receiver) never trigger phantom updates.
+   - `AppUpdateService.NormalizeBundleVersion` strips `+2000`/`+3000` MSIX bundle major-version offsets (`major % 1000`) when `installed.Major < 1000` (e.g. Windows Terminal bundle `3001.25.3551.0` vs installed `1.25.3551.0`).
+   - `InstalledViewModel` subscribes to `DownloadManager.InstallCompleted` to clear stale `_availableUpdates` entries immediately.
+10. **Installer .NET 11 detection**:
+    - On 64-bit Windows, .NET registers x64 `sharedfx` keys under `WOW6432Node` (`HKLM32` in Inno Setup), not `HKLM64`. Keep `HKLM32`, `HKLM64`, and the `Program Files\dotnet\shared\Microsoft.WindowsDesktop.App\11.*` folder fallback in `installer/StoreCrate.iss`.
+11. **AsyncImage & CLI staging**:
+    - Clear `AsyncImage.Source = null` immediately on `SourceUrl` change so stale artwork never bleeds across reused controls.
+    - Keep `CliApp.ResolveStagingDirectory` using `DownloadService.SanitizeFileName` + containment checks before creating or deleting folders.
+12. **Testing**:
+    - Tests in `StoreCrate.Core.Tests` must never hit live network endpoints.
 
 ## Release artifacts (`.github/workflows/release.yml`)
 Triggered by pushing an annotated tag `v<major>.<minor>.<patch>` after bumping `VersionPrefix` in `Directory.Build.props`.
